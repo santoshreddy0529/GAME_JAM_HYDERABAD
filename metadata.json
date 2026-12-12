@@ -1,0 +1,8 @@
+{
+  "name": "REBORN: THE LAST OATH",
+  "description": "A stylized 3D third-person dark fantasy katana action RPG featuring an 8-scene manga opening cinematic, three progressive training stages, and a demon dungeon boss encounter.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
