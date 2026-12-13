@@ -21,8 +21,8 @@ export function createInitialHeroStats(): HeroStats {
     xp: 0,
     xpToNext: 100,
     spendableXp: 0,
-    hp: 120,
-    maxHp: 120,
+    hp: 360,
+    maxHp: 360,
     mp: 60,
     maxMp: 60,
     stamina: 100,
@@ -132,7 +132,7 @@ export function applyHeroXpAndStageBonus(
     xp -= xpToNext;
     level += 1;
     xpToNext = Math.round(xpToNext * 1.35);
-    maxHp += 20;
+    maxHp += 60;
     maxMp += 12;
     maxStamina += 10;
     attack += 4;
@@ -140,17 +140,17 @@ export function applyHeroXpAndStageBonus(
 
   // Stage-clear permanent training progression bonuses
   if (stageCompleted === 'stage1') {
-    maxHp += 25;
+    maxHp += 75;
     maxMp += 15;
     maxStamina += 15;
     attack += 5;
   } else if (stageCompleted === 'stage2') {
-    maxHp += 35;
+    maxHp += 105;
     maxMp += 20;
     maxStamina += 15;
     attack += 7;
   } else if (stageCompleted === 'stage3') {
-    maxHp += 45;
+    maxHp += 135;
     maxMp += 25;
     maxStamina += 20;
     attack += 9;
@@ -219,7 +219,17 @@ export function computeUnlockAfterVictory(
 
 export interface AttackDamageInput {
   baseAttack: number;
-  attackType: 'light1' | 'light2' | 'light3' | 'heavy' | 'special' | 'sword_art' | 'magic_art';
+  attackType:
+    | 'light1'
+    | 'light2'
+    | 'light3'
+    | 'rapid_flurry'
+    | 'rapid_crescent'
+    | 'rapid_finisher'
+    | 'heavy'
+    | 'special'
+    | 'sword_art'
+    | 'magic_art';
   targetBlocking?: boolean;
 }
 
@@ -228,6 +238,9 @@ export function computePlayerAttackDamage(input: AttackDamageInput): number {
     light1: 0.85,
     light2: 1.0,
     light3: 1.3,
+    rapid_flurry: 1.45,
+    rapid_crescent: 1.75,
+    rapid_finisher: 2.25,
     heavy: 1.6,
     special: 2.1,
     sword_art: 2.55,

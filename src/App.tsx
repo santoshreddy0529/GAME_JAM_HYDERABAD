@@ -9,13 +9,17 @@ import { TitleScreen } from './components/TitleScreen';
 import { WorldMapModal } from './components/WorldMapModal';
 import {
   clearSavedAvatarProfile,
+  loadHasPromptedAvatar,
   loadSavedAvatarProfile,
+  markAvatarPrompted,
   type PlayerAvatarProfile,
 } from './game/avatarPhoto';
 import { computeGearBonuses, createInitialHeroStats } from './game/combatMath';
 import {
   DEFAULT_EQUIPPED_GEAR,
   FINALE_CINEMATIC_SCENES,
+  HP_POTION_COOLDOWN_SEC,
+  INITIAL_HP_POTIONS,
   OPENING_CINEMATIC_SCENES,
   STAGE_CONFIGS,
 } from './game/constants';
@@ -28,6 +32,11 @@ type PendingPlayIntent =
   | { kind: 'stage'; id: StageId };
 
 const INITIAL_SAVED_AVATAR = loadSavedAvatarProfile();
+const SHOULD_AUTO_PROMPT_AVATAR =
+  !INITIAL_SAVED_AVATAR &&
+  !loadHasPromptedAvatar() &&
+  (typeof window === 'undefined' ||
+    new URLSearchParams(window.location.search).get('autostart') !== '1');
 
 const INITIAL_HUD: HudSnapshot = {
   mode: 'title',
@@ -35,8 +44,11 @@ const INITIAL_HUD: HudSnapshot = {
   stageTitle: STAGE_CONFIGS.stage1.title,
   stageSubtitle: STAGE_CONFIGS.stage1.subtitle,
   hero: createInitialHeroStats(),
+  heroName: 'Ren',
+  heroScreenPos: null,
   gearBonuses: computeGearBonuses(DEFAULT_EQUIPPED_GEAR),
   comboCount: 0,
+  rapidStyleLabel: null,
   specialCooldown: 0,
   specialMaxCooldown: 3.2,
   swordArtCooldown: 0,
@@ -63,6 +75,10 @@ const INITIAL_HUD: HudSnapshot = {
   unlockedStageIndex: 0,
   completedStages: [],
   bannerMessage: null,
+  hpPotions: INITIAL_HP_POTIONS,
+  hpPotionMax: INITIAL_HP_POTIONS,
+  hpPotionCooldown: 0,
+  hpPotionMaxCooldown: HP_POTION_COOLDOWN_SEC,
   customHeroPortrait: INITIAL_SAVED_AVATAR?.portraitDataUrl ?? null,
 };
 
@@ -70,7 +86,7 @@ export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<ActionRpgEngine | null>(null);
   const pausedForOverlayRef = useRef(false);
-  const hasPromptedFaceRef = useRef(Boolean(INITIAL_SAVED_AVATAR));
+  const hasPromptedFaceRef = useRef(Boolean(INITIAL_SAVED_AVATAR) || loadHasPromptedAvatar());
 
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [cinematic, setCinematic] = useState<{
@@ -83,7 +99,7 @@ export default function App() {
   const [worldMapOpen, setWorldMapOpen] = useState(false);
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const [avatarProfile, setAvatarProfile] = useState<PlayerAvatarProfile | null>(INITIAL_SAVED_AVATAR);
-  const [faceCaptureOpen, setFaceCaptureOpen] = useState(false);
+  const [faceCaptureOpen, setFaceCaptureOpen] = useState(SHOULD_AUTO_PROMPT_AVATAR);
   const [pendingIntent, setPendingIntent] = useState<PendingPlayIntent | null>(null);
 
   const onHudRef = useRef((snap: HudSnapshot) => {
@@ -172,6 +188,8 @@ export default function App() {
         if (faceCaptureOpen) {
           e.preventDefault();
           e.stopPropagation();
+          hasPromptedFaceRef.current = true;
+          markAvatarPrompted();
           setPendingIntent(null);
           setFaceCaptureOpen(false);
           return;
@@ -284,6 +302,7 @@ export default function App() {
   const handleConfirmAvatar = useCallback(
     (profile: PlayerAvatarProfile) => {
       hasPromptedFaceRef.current = true;
+      markAvatarPrompted();
       setAvatarProfile(profile);
       engineRef.current?.setAvatarProfile(profile);
       setFaceCaptureOpen(false);
@@ -298,6 +317,7 @@ export default function App() {
 
   const handleUseDefaultAvatar = useCallback(() => {
     hasPromptedFaceRef.current = true;
+    markAvatarPrompted();
     clearSavedAvatarProfile();
     setAvatarProfile(null);
     engineRef.current?.setAvatarProfile(null);
@@ -389,6 +409,7 @@ export default function App() {
           onOpenInventory={handleOpenInventory}
           onCycleSkill={() => engineRef.current?.cycleEquippedSkill()}
           onVirtualInput={(k, active) => engineRef.current?.setVirtualInput(k, active)}
+          onAnalogMove={(x, y) => engineRef.current?.setAnalogMove(x, y)}
           onTriggerAction={(a) => engineRef.current?.triggerAction(a)}
         />
       )}
@@ -446,6 +467,8 @@ export default function App() {
         onConfirm={handleConfirmAvatar}
         onUseDefault={handleUseDefaultAvatar}
         onClose={() => {
+          hasPromptedFaceRef.current = true;
+          markAvatarPrompted();
           setPendingIntent(null);
           setFaceCaptureOpen(false);
         }}

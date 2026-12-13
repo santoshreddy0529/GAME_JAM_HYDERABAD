@@ -451,11 +451,12 @@ export function createCourtyardWorld(
     metalness: 0.04,
   });
   const barkMat = new THREE.MeshStandardMaterial({
-    color: 0x38271c,
-    bumpMap: tex.woodBump,
-    bumpScale: 0.055,
+    color: 0xffffff,
+    map: tex.barkColor,
+    bumpMap: tex.barkBump,
+    bumpScale: 0.08,
     roughness: 0.92,
-    metalness: 0.03,
+    metalness: 0.02,
   });
   const stoneMat = new THREE.MeshStandardMaterial({
     color: 0xb5a896,
@@ -542,6 +543,15 @@ export function createCourtyardWorld(
     step.receiveShadow = true;
     step.castShadow = true;
     citadel.add(step);
+  }
+
+  // Natural sunken mossy flagstones leading from sparring clearing toward staircase
+  for (let p = 0; p < 5; p++) {
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(3.8 + (p % 2) * 0.5, 0.06, 1.15), mossStoneMat);
+    slab.position.set((p % 2 === 0 ? -0.18 : 0.2), 0.02, 7.6 + p * 1.45);
+    slab.rotation.y = (p % 2 === 0 ? 1 : -1) * 0.04;
+    slab.receiveShadow = true;
+    citadel.add(slab);
   }
 
   // Stepped Stone Retaining Walls flanking the Gatehouse & Staircase
@@ -858,31 +868,60 @@ export function createCourtyardWorld(
   group.add(leafInst);
 
   // =========================================================================
-  // 8. AUTUMN MAPLE & CONIFER PINE GROVE + SCULPTED LAYERED MOUNTAIN RIDGES
+  // 8. AUTUMN MAPLE & CONIFER PINE GROVE + WILD GRASS TUFTS + SCULPTED RIDGES
   // =========================================================================
-  const rockGeo = new THREE.DodecahedronGeometry(1.5, 0);
-  const trunkGeo = new THREE.CylinderGeometry(0.2, 0.46, 5.6, 7);
+  const rockGeo = new THREE.DodecahedronGeometry(1.5, 1);
+  const trunkGeo = new THREE.CylinderGeometry(0.2, 0.48, 5.6, 8);
   const branchGeo = new THREE.CylinderGeometry(0.08, 0.17, 2.7, 6);
-  const canopyGeo = new THREE.DodecahedronGeometry(1.55, 0);
-  const pineGeo = new THREE.ConeGeometry(2.15, 3.6, 7);
-  geometries.push(rockGeo, trunkGeo, branchGeo, canopyGeo, pineGeo);
+  const canopyGeo = new THREE.IcosahedronGeometry(1.55, 1);
+  const pineGeo = new THREE.ConeGeometry(2.15, 3.6, 9);
+  const grassBladeGeo = new THREE.ConeGeometry(0.055, 0.52, 4);
+  grassBladeGeo.translate(0, 0.26, 0);
+  geometries.push(rockGeo, trunkGeo, branchGeo, canopyGeo, pineGeo, grassBladeGeo);
 
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0x4b4238, roughness: 0.92, metalness: 0.04 });
-  const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84, metalness: 0.02 });
-  const pineMat = new THREE.MeshStandardMaterial({ color: 0x2d3623, roughness: 0.88, metalness: 0.02 });
-  materials.push(rockMat, leafMat, pineMat);
+  const rockMat = new THREE.MeshStandardMaterial({
+    color: 0x61564a,
+    map: tex.stoneColor,
+    bumpMap: tex.stoneBump,
+    bumpScale: 0.05,
+    roughness: 0.92,
+    metalness: 0.03,
+  });
+  const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, metalness: 0.02 });
+  const pineMat = new THREE.MeshStandardMaterial({ color: 0x2c3b22, roughness: 0.9, metalness: 0.02 });
+  const grassMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0.02 });
+  materials.push(rockMat, leafMat, pineMat, grassMat);
 
   const mapleCount = 24;
   const pineCount = 14;
   const rockCount = 24;
+  const grassCount = 220;
   const trunkInst = new THREE.InstancedMesh(trunkGeo, barkMat, mapleCount + pineCount);
   const branchInst = new THREE.InstancedMesh(branchGeo, barkMat, mapleCount * 2);
   const canopyInst = new THREE.InstancedMesh(canopyGeo, leafMat, mapleCount * 5);
   const pineInst = new THREE.InstancedMesh(pineGeo, pineMat, pineCount * 3);
   const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
+  const grassInst = new THREE.InstancedMesh(grassBladeGeo, grassMat, grassCount);
   trunkInst.castShadow = true;
   canopyInst.castShadow = true;
   pineInst.castShadow = true;
+
+  const grassPalette = [0x4b5c2d, 0x627035, 0x766d34, 0x3e4d24];
+  for (let g = 0; g < grassCount; g++) {
+    const a = (g * 2.39996) % (Math.PI * 2);
+    const dist = 12.6 + (g % 9) * 1.45;
+    dummy.position.set(Math.cos(a) * dist, 0, Math.sin(a) * dist);
+    dummy.rotation.set(((g % 5) - 2) * 0.14, a + g, ((g % 3) - 1) * 0.16);
+    const gs = 0.72 + (g % 4) * 0.24;
+    dummy.scale.set(gs, gs * (0.85 + (g % 3) * 0.2), gs);
+    dummy.updateMatrix();
+    grassInst.setMatrixAt(g, dummy.matrix);
+    color.setHex(grassPalette[g % grassPalette.length]);
+    grassInst.setColorAt(g, color);
+  }
+  grassInst.computeBoundingSphere();
+  if (grassInst.instanceColor) grassInst.instanceColor.needsUpdate = true;
+  group.add(grassInst);
 
   for (let i = 0; i < mapleCount; i++) {
     const angle = (i / mapleCount) * Math.PI * 2 + 0.08;

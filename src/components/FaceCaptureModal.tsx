@@ -14,6 +14,62 @@ interface FaceCaptureModalProps {
   onClose: () => void;
 }
 
+function waitForVideoReady(video: HTMLVideoElement, timeoutMs = 4500): Promise<void> {
+  if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      video.removeEventListener('loadedmetadata', checkReady);
+      video.removeEventListener('loadeddata', checkReady);
+      video.removeEventListener('canplay', checkReady);
+      video.removeEventListener('playing', checkReady);
+      window.clearTimeout(timer);
+    };
+    const checkReady = () => {
+      if (settled) return;
+      if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+        settled = true;
+        cleanup();
+        resolve();
+      }
+    };
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (video.videoWidth > 0 && video.videoHeight > 0) {
+        resolve();
+      } else {
+        reject(new Error('Camera stream started but no video frame arrived.'));
+      }
+    }, timeoutMs);
+
+    video.addEventListener('loadedmetadata', checkReady);
+    video.addEventListener('loadeddata', checkReady);
+    video.addEventListener('canplay', checkReady);
+    video.addEventListener('playing', checkReady);
+  });
+}
+
+function describeCameraError(err: unknown): string {
+  if (typeof window !== 'undefined' && !window.isSecureContext) {
+    return 'Camera requires a secure (HTTPS) connection — upload any face photo below.';
+  }
+  const name = err instanceof Error ? err.name : '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+    return 'Camera permission blocked — allow camera access in browser settings and click Retry Camera, or upload a photo below.';
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return 'No camera detected on this device — upload any selfie or portrait below.';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return 'Camera is currently in use by another app — close it and click Retry Camera, or upload a photo below.';
+  }
+  return 'Camera stream unavailable — click Retry Camera or upload any selfie below.';
+}
+
 export const FaceCaptureModal: React.FC<FaceCaptureModalProps> = ({
   open,
   existingProfile,
@@ -27,47 +83,100 @@ export const FaceCaptureModal: React.FC<FaceCaptureModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [cameraStatus, setCameraStatus] = useState<'requesting' | 'live' | 'unavailable'>('requesting');
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [captureFlash, setCaptureFlash] = useState(false);
+  const [cameraRetryTick, setCameraRetryTick] = useState(0);
   const [previewProfile, setPreviewProfile] = useState<PlayerAvatarProfile | null>(existingProfile);
 
   useEffect(() => {
     if (!open) return;
     setPreviewProfile(existingProfile);
+    setCameraError(null);
   }, [existingProfile, open]);
 
   useEffect(() => {
-    if (!open || previewProfile) {
+    const stopStream = () => {
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
       }
+      if (videoRef.current) {
+        videoRef.current.srcObject = null;
+      }
+    };
+
+    if (!open || previewProfile) {
+      stopStream();
       return;
     }
 
     let cancelled = false;
     setCameraStatus('requesting');
+    setCameraError(null);
 
-    const startCam = async () => {
+    const acquireStream = async (): Promise<MediaStream> => {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        if (!cancelled) setCameraStatus('unavailable');
-        return;
+        throw new Error('getUserMedia unavailable');
       }
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+        return await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: 'user' },
+            width: { ideal: 640 },
+            height: { ideal: 480 },
+          },
           audio: false,
         });
+      } catch (firstErr) {
+        const errName = firstErr instanceof Error ? firstErr.name : '';
+        // Permission denied won't succeed with relaxed constraints; propagate directly
+        if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError' || errName === 'SecurityError') {
+          throw firstErr;
+        }
+        // Fallback for webcams that reject facingMode/resolution constraints
+        return await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: false,
+        });
+      }
+    };
+
+    const startCam = async () => {
+      try {
+        const stream = await acquireStream();
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
         streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => {});
+
+        const video = videoRef.current;
+        if (!video) {
+          stream.getTracks().forEach((t) => t.stop());
+          streamRef.current = null;
+          if (!cancelled) {
+            setCameraStatus('unavailable');
+            setCameraError('Camera preview failed to initialize — click Retry Camera.');
+          }
+          return;
         }
+
+        video.srcObject = stream;
+        video.muted = true;
+        video.playsInline = true;
+        const readyPromise = waitForVideoReady(video);
+        await video.play().catch(() => {});
+        await readyPromise;
+
+        if (cancelled) return;
         setCameraStatus('live');
-      } catch {
-        if (!cancelled) setCameraStatus('unavailable');
+        setCameraError(null);
+      } catch (err) {
+        stopStream();
+        if (!cancelled) {
+          setCameraStatus('unavailable');
+          setCameraError(describeCameraError(err));
+        }
       }
     };
 
@@ -75,19 +184,33 @@ export const FaceCaptureModal: React.FC<FaceCaptureModalProps> = ({
 
     return () => {
       cancelled = true;
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
-        streamRef.current = null;
-      }
+      stopStream();
     };
-  }, [open, previewProfile]);
+  }, [open, previewProfile, cameraRetryTick]);
 
   if (!open) return null;
 
   const handleCaptureCamera = () => {
-    if (!videoRef.current || cameraStatus !== 'live') return;
-    const profile = buildAvatarProfileFromSource(videoRef.current);
-    setPreviewProfile(profile);
+    const video = videoRef.current;
+    if (!video || cameraStatus !== 'live' || video.readyState < 2 || video.videoWidth <= 0) {
+      setCameraError('Camera frame is still warming up — wait a moment and try again.');
+      return;
+    }
+    try {
+      setCaptureFlash(true);
+      window.setTimeout(() => setCaptureFlash(false), 180);
+      const profile = buildAvatarProfileFromSource(video);
+      setCameraError(null);
+      setPreviewProfile(profile);
+    } catch {
+      setCameraError('Could not capture frame from camera — please retry or upload a photo.');
+    }
+  };
+
+  const handleRetryCamera = () => {
+    setCameraError(null);
+    setPreviewProfile(null);
+    setCameraRetryTick((n) => n + 1);
   };
 
   const handleUploadFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -98,13 +221,17 @@ export const FaceCaptureModal: React.FC<FaceCaptureModalProps> = ({
     img.onload = () => {
       try {
         const profile = buildAvatarProfileFromSource(img);
+        setCameraError(null);
         setPreviewProfile(profile);
+      } catch {
+        setCameraError('Could not process that photo — please try another image.');
       } finally {
         URL.revokeObjectURL(url);
       }
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
+      setCameraError('Unable to read image file — please select a JPG, PNG, or WebP photo.');
     };
     img.src = url;
     e.target.value = '';
@@ -129,7 +256,7 @@ export const FaceCaptureModal: React.FC<FaceCaptureModalProps> = ({
                 Forge Your Warrior Avatar
               </h2>
               <p className="text-xs text-[#a89378]">
-                Capture or upload your photo so your face leads the 3D hero throughout the whole game.
+                Capture with camera or upload your photo so your face leads the 3D hero throughout the whole game.
               </p>
             </div>
           </div>
@@ -188,11 +315,11 @@ export const FaceCaptureModal: React.FC<FaceCaptureModalProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => setPreviewProfile(null)}
+                  onClick={handleRetryCamera}
                   className="flex cursor-pointer items-center gap-1.5 rounded border border-[#d89c4a]/35 bg-[#241811] px-4 py-2.5 text-xs font-semibold text-[#f3e9d8] hover:border-[#ecc284]"
                 >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  <span>Retake Photo</span>
+                  <Camera className="h-3.5 w-3.5 text-[#ecc284]" />
+                  <span>Use Camera</span>
                 </button>
 
                 <button
@@ -201,33 +328,41 @@ export const FaceCaptureModal: React.FC<FaceCaptureModalProps> = ({
                   className="flex cursor-pointer items-center gap-1.5 rounded border border-[#d89c4a]/25 bg-[#1b120d] px-4 py-2.5 text-xs font-semibold text-[#d6c2a5] hover:border-[#ecc284]"
                 >
                   <Upload className="h-3.5 w-3.5" />
-                  <span>Choose Another File</span>
+                  <span>Choose Photo</span>
                 </button>
               </div>
             </div>
           ) : (
             <div className="flex w-full flex-col items-center gap-4">
-              {/* Camera / Placeholder Framing Circle */}
+              {/* Camera / Placeholder Framing Circle (<video> stays laid out with opacity so frame decoding starts immediately) */}
               <div className="relative flex h-60 w-60 items-center justify-center overflow-hidden rounded-full border-2 border-[#d89c4a]/70 bg-[#120b08] shadow-inner">
                 <video
                   ref={videoRef}
+                  data-testid="avatar-camera-video"
                   autoPlay
                   playsInline
                   muted
-                  className={`h-full w-full scale-x-[-1] object-cover ${
-                    cameraStatus === 'live' ? 'block' : 'hidden'
+                  className={`h-full w-full scale-x-[-1] object-cover transition-opacity duration-200 ${
+                    cameraStatus === 'live' ? 'opacity-100' : 'opacity-0'
                   }`}
                 />
 
                 {cameraStatus !== 'live' && (
-                  <div className="flex flex-col items-center gap-2 px-6 text-center">
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center">
                     <User className="h-12 w-12 text-[#d89c4a]/70" />
                     <span className="text-xs font-semibold text-[#d6c2a5]">
                       {cameraStatus === 'requesting'
                         ? 'Connecting to camera…'
-                        : 'Camera not detected — upload any selfie or portrait below'}
+                        : 'Camera unavailable'}
                     </span>
                   </div>
+                )}
+
+                {captureFlash && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-white/75"
+                  />
                 )}
 
                 {/* Samurai Face Alignment Reticle */}
@@ -237,15 +372,36 @@ export const FaceCaptureModal: React.FC<FaceCaptureModalProps> = ({
                 />
               </div>
 
+              {cameraError && (
+                <p
+                  data-testid="camera-error-message"
+                  className="max-w-md rounded border border-[#b93228]/45 bg-[#2a1210]/90 px-3.5 py-2 text-center text-xs text-[#fecaca]"
+                >
+                  {cameraError}
+                </p>
+              )}
+
               <div className="flex flex-wrap items-center justify-center gap-3">
-                {cameraStatus === 'live' && (
+                {cameraStatus === 'live' ? (
                   <button
                     type="button"
+                    data-testid="capture-face-button"
                     onClick={handleCaptureCamera}
                     className="font-display flex cursor-pointer items-center gap-2 rounded border border-[#b93228] bg-[#812420] px-6 py-2.5 text-xs font-bold tracking-wider text-[#f5ebd8] uppercase shadow-lg hover:bg-[#9c2b26]"
                   >
                     <Camera className="h-4 w-4" />
                     <span>Capture My Face</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="retry-camera-button"
+                    onClick={handleRetryCamera}
+                    disabled={cameraStatus === 'requesting'}
+                    className="flex cursor-pointer items-center gap-2 rounded border border-[#ecc284]/60 bg-[#2e1e12] px-4 py-2.5 text-xs font-bold text-[#fef3c7] hover:bg-[#3d2818] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${cameraStatus === 'requesting' ? 'animate-spin' : ''}`} />
+                    <span>{cameraStatus === 'requesting' ? 'Connecting…' : 'Retry Camera'}</span>
                   </button>
                 )}
 

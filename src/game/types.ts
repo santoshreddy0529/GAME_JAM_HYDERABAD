@@ -17,6 +17,9 @@ export type PlayerActionState =
   | 'light1'
   | 'light2'
   | 'light3'
+  | 'rapid_flurry'
+  | 'rapid_crescent'
+  | 'rapid_finisher'
   | 'heavy'
   | 'block'
   | 'dodge'
@@ -159,8 +162,11 @@ export interface HudSnapshot {
   stageTitle: string;
   stageSubtitle: string;
   hero: HeroStats;
+  heroName: string;
+  heroScreenPos: { x: number; y: number } | null;
   gearBonuses: GearBonusTotals;
   comboCount: number;
+  rapidStyleLabel: string | null;
   specialCooldown: number;
   specialMaxCooldown: number;
   swordArtCooldown: number;
@@ -188,6 +194,10 @@ export interface HudSnapshot {
   unlockedStageIndex: number;
   completedStages: StageId[];
   bannerMessage: string | null;
+  hpPotions: number;
+  hpPotionMax: number;
+  hpPotionCooldown: number;
+  hpPotionMaxCooldown: number;
 }
 
 export interface ObstacleBox {

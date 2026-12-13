@@ -8,6 +8,8 @@ export interface ProceduralTextureSet {
   stoneBump: THREE.CanvasTexture;
   woodColor: THREE.CanvasTexture;
   woodBump: THREE.CanvasTexture;
+  barkColor: THREE.CanvasTexture;
+  barkBump: THREE.CanvasTexture;
   clothBump: THREE.CanvasTexture;
   bannerColor: THREE.CanvasTexture;
   courtyardSky: THREE.CanvasTexture;
@@ -40,8 +42,8 @@ function makeNoiseCanvas(size: number, contrast = 32, base = 128, seedInit = 133
 }
 
 /**
- * Generates golden-hour sunset sky matching the reference video (00:00-00:07):
- * Warm amber horizon haze (#ecc284 -> #d89c59), dusty taupe clouds, deep umber twilight zenith.
+ * Generates golden-hour sunset sky matching the reference palette:
+ * Warm amber horizon haze, layered sunlit clouds, deep umber twilight zenith.
  */
 function makeSkyDomeTexture(variant: 'courtyard' | 'dungeon'): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -51,19 +53,18 @@ function makeSkyDomeTexture(variant: 'courtyard' | 'dungeon'): THREE.CanvasTextu
 
   const skyGrad = ctx.createLinearGradient(0, 0, 0, 512);
   if (variant === 'courtyard') {
-    skyGrad.addColorStop(0.0, '#2a201b');
-    skyGrad.addColorStop(0.26, '#564133');
-    skyGrad.addColorStop(0.45, '#8c694d');
-    skyGrad.addColorStop(0.60, '#c89258');
-    skyGrad.addColorStop(0.71, '#ecc284');
+    skyGrad.addColorStop(0.0, '#231d1b');
+    skyGrad.addColorStop(0.24, '#4e3c30');
+    skyGrad.addColorStop(0.42, '#826148');
+    skyGrad.addColorStop(0.58, '#c58f55');
+    skyGrad.addColorStop(0.7, '#efc788');
     skyGrad.addColorStop(0.84, '#9b734e');
-    skyGrad.addColorStop(1.0, '#3e2c1e');
+    skyGrad.addColorStop(1.0, '#3a281b');
   } else {
-    // Scorched Ember-Eclipse Sky harmonizing with the video's warm umber/crimson palette
     skyGrad.addColorStop(0.0, '#120b09');
     skyGrad.addColorStop(0.32, '#281511');
     skyGrad.addColorStop(0.55, '#592319');
-    skyGrad.addColorStop(0.70, '#8f3920');
+    skyGrad.addColorStop(0.7, '#8f3920');
     skyGrad.addColorStop(0.84, '#3a1a13');
     skyGrad.addColorStop(1.0, '#140c09');
   }
@@ -76,15 +77,20 @@ function makeSkyDomeTexture(variant: 'courtyard' | 'dungeon'): THREE.CanvasTextu
     return (seed - 1) / 2147483646;
   };
 
-  // Soft sunlit taupe & golden-hour cloud banks
-  for (let i = 0; i < 34; i++) {
+  // Multi-layered sunlit clouds with warm underside rims
+  for (let i = 0; i < 48; i++) {
     const cx = rand() * 1024;
-    const cy = 140 + rand() * 200;
-    const rx = 100 + rand() * 190;
-    const ry = 18 + rand() * 34;
+    const cy = 120 + rand() * 210;
+    const rx = 85 + rand() * 185;
+    const ry = 14 + rand() * 30;
     const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, rx);
     if (variant === 'courtyard') {
-      const warm = i % 2 === 0 ? 'rgba(236, 194, 132, 0.24)' : 'rgba(92, 68, 52, 0.28)';
+      const warm =
+        i % 3 === 0
+          ? 'rgba(246, 208, 146, 0.25)'
+          : i % 3 === 1
+            ? 'rgba(104, 76, 58, 0.30)'
+            : 'rgba(176, 128, 86, 0.22)';
       g.addColorStop(0, warm);
       g.addColorStop(1, 'rgba(0, 0, 0, 0)');
     } else {
@@ -98,19 +104,18 @@ function makeSkyDomeTexture(variant: 'courtyard' | 'dungeon'): THREE.CanvasTextu
     ctx.fill();
   }
 
-  // Low Golden Sunset Sunburst / Blood-Ember Eclipse Glow
   const sunX = variant === 'courtyard' ? 230 : 512;
   const sunY = variant === 'courtyard' ? 275 : 225;
-  const halo = ctx.createRadialGradient(sunX, sunY, 16, sunX, sunY, 210);
-  halo.addColorStop(0, variant === 'courtyard' ? 'rgba(255, 241, 204, 0.85)' : 'rgba(255, 138, 76, 0.72)');
-  halo.addColorStop(0.35, variant === 'courtyard' ? 'rgba(236, 184, 108, 0.34)' : 'rgba(196, 62, 34, 0.28)');
+  const halo = ctx.createRadialGradient(sunX, sunY, 16, sunX, sunY, 225);
+  halo.addColorStop(0, variant === 'courtyard' ? 'rgba(255, 243, 210, 0.88)' : 'rgba(255, 138, 76, 0.72)');
+  halo.addColorStop(0.35, variant === 'courtyard' ? 'rgba(236, 184, 108, 0.36)' : 'rgba(196, 62, 34, 0.28)');
   halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = halo;
   ctx.beginPath();
-  ctx.arc(sunX, sunY, 210, 0, Math.PI * 2);
+  ctx.arc(sunX, sunY, 225, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = variant === 'courtyard' ? '#fff4d4' : '#ffb88c';
+  ctx.fillStyle = variant === 'courtyard' ? '#fff6dc' : '#ffb88c';
   ctx.beginPath();
   ctx.arc(sunX, sunY, variant === 'courtyard' ? 28 : 24, 0, Math.PI * 2);
   ctx.fill();
@@ -123,7 +128,7 @@ function makeSkyDomeTexture(variant: 'courtyard' | 'dungeon'): THREE.CanvasTextu
 }
 
 /**
- * Packed ochre-earth courtyard dirt scattered with burnt-orange & amber maple leaves.
+ * Natural packed earth, mossy pockets, fine pebbles & autumn maple leaves.
  */
 function makeDirtGroundTextures(maxAniso: number): {
   groundColor: THREE.CanvasTexture;
@@ -136,8 +141,7 @@ function makeDirtGroundTextures(maxAniso: number): {
   colCanvas.height = size;
   const ctx = colCanvas.getContext('2d')!;
 
-  // Base warm roasted ochre dirt
-  ctx.fillStyle = '#9a7144';
+  ctx.fillStyle = '#966d42';
   ctx.fillRect(0, 0, size, size);
 
   let seed = 2026;
@@ -146,13 +150,21 @@ function makeDirtGroundTextures(maxAniso: number): {
     return (seed - 1) / 2147483646;
   };
 
-  // Mottled packed soil & dust patches
-  for (let i = 0; i < 240; i++) {
+  // Mottled natural loam, dry clay, and subtle olive-moss damp soil patches
+  for (let i = 0; i < 310; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const r = 10 + rand() * 44;
+    const r = 10 + rand() * 48;
     const g = ctx.createRadialGradient(x, y, 2, x, y, r);
-    const tone = i % 3 === 0 ? 'rgba(198, 152, 96, 0.24)' : i % 3 === 1 ? 'rgba(78, 51, 30, 0.22)' : 'rgba(138, 97, 56, 0.2)';
+    const mod = i % 4;
+    const tone =
+      mod === 0
+        ? 'rgba(198, 152, 96, 0.24)'
+        : mod === 1
+          ? 'rgba(74, 48, 28, 0.22)'
+          : mod === 2
+            ? 'rgba(136, 95, 55, 0.2)'
+            : 'rgba(84, 96, 52, 0.16)';
     g.addColorStop(0, tone);
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
@@ -161,17 +173,25 @@ function makeDirtGroundTextures(maxAniso: number): {
     ctx.fill();
   }
 
-  // Fine dirt pebbles & ruts
-  for (let i = 0; i < 650; i++) {
+  // Fine gravel, stone grit & packed earth grain
+  for (let i = 0; i < 1100; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(62, 40, 22, 0.32)' : 'rgba(216, 178, 124, 0.26)';
-    ctx.fillRect(x, y, 1.5 + rand() * 2.5, 1.5 + rand() * 2.5);
+    const pick = rand();
+    ctx.fillStyle =
+      pick > 0.65
+        ? 'rgba(56, 36, 20, 0.34)'
+        : pick > 0.3
+          ? 'rgba(218, 180, 128, 0.26)'
+          : 'rgba(128, 118, 98, 0.28)';
+    ctx.beginPath();
+    ctx.arc(x, y, 0.8 + rand() * 1.9, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  // Scattered burnt-orange & amber autumn leaves on earth
+  // Scattered fallen maple & oak leaves
   const leafColors = ['#c86428', '#d98236', '#9e441c', '#b55622', '#e09d46'];
-  for (let i = 0; i < 165; i++) {
+  for (let i = 0; i < 185; i++) {
     const lx = rand() * size;
     const ly = rand() * size;
     ctx.save();
@@ -179,7 +199,7 @@ function makeDirtGroundTextures(maxAniso: number): {
     ctx.rotate(rand() * Math.PI * 2);
     ctx.fillStyle = leafColors[i % leafColors.length];
     ctx.beginPath();
-    ctx.ellipse(0, 0, 3.2 + rand() * 3.0, 1.4 + rand() * 1.6, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, 3.0 + rand() * 3.0, 1.3 + rand() * 1.5, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -191,12 +211,12 @@ function makeDirtGroundTextures(maxAniso: number): {
   groundColor.repeat.set(14, 14);
   groundColor.anisotropy = maxAniso;
 
-  const bumpCanvas = makeNoiseCanvas(256, 42, 128, 8181);
+  const bumpCanvas = makeNoiseCanvas(512, 46, 128, 8181);
   const bCtx = bumpCanvas.getContext('2d')!;
-  for (let i = 0; i < 140; i++) {
-    bCtx.fillStyle = rand() > 0.5 ? 'rgba(210,210,210,0.3)' : 'rgba(40,40,40,0.35)';
+  for (let i = 0; i < 320; i++) {
+    bCtx.fillStyle = rand() > 0.5 ? 'rgba(220,220,220,0.34)' : 'rgba(32,32,32,0.38)';
     bCtx.beginPath();
-    bCtx.arc(rand() * 256, rand() * 256, 3 + rand() * 8, 0, Math.PI * 2);
+    bCtx.arc(rand() * 512, rand() * 512, 2 + rand() * 9, 0, Math.PI * 2);
     bCtx.fill();
   }
   const groundBump = new THREE.CanvasTexture(bumpCanvas);
@@ -205,7 +225,7 @@ function makeDirtGroundTextures(maxAniso: number): {
   groundBump.repeat.set(14, 14);
   groundBump.anisotropy = maxAniso;
 
-  const roughCanvas = makeNoiseCanvas(256, 34, 212, 9191);
+  const roughCanvas = makeNoiseCanvas(256, 36, 214, 9191);
   const groundRoughness = new THREE.CanvasTexture(roughCanvas);
   groundRoughness.wrapS = THREE.RepeatWrapping;
   groundRoughness.wrapT = THREE.RepeatWrapping;
@@ -215,19 +235,19 @@ function makeDirtGroundTextures(maxAniso: number): {
 }
 
 /**
- * Weathered warm taupe cobblestone masonry for staircases, gatehouse retaining walls, and dungeon blocks.
+ * Weathered granite & mossy cobblestone masonry with chisel grain & recessed mortar.
  */
 function makeMasonryStoneTextures(maxAniso: number): {
   stoneColor: THREE.CanvasTexture;
   stoneBump: THREE.CanvasTexture;
 } {
-  const size = 256;
+  const size = 512;
   const colCanvas = document.createElement('canvas');
   colCanvas.width = size;
   colCanvas.height = size;
   const ctx = colCanvas.getContext('2d')!;
 
-  ctx.fillStyle = '#5f564b';
+  ctx.fillStyle = '#4e463d';
   ctx.fillRect(0, 0, size, size);
 
   let seed = 31337;
@@ -236,24 +256,36 @@ function makeMasonryStoneTextures(maxAniso: number): {
     return (seed - 1) / 2147483646;
   };
 
-  // Brick/cobble blocks with warm granite & subtle olive moss variations
-  const rowH = 32;
-  const colW = 64;
+  const rowH = 64;
+  const colW = 128;
   for (let row = 0; row < size / rowH; row++) {
     const offset = row % 2 === 0 ? 0 : colW / 2;
     for (let x = -colW; x < size + colW; x += colW) {
       const bx = x + offset;
       const by = row * rowH;
-      const shade = 82 + Math.floor(rand() * 28);
-      const moss = rand() > 0.74;
+      const shade = 86 + Math.floor(rand() * 32);
+      const moss = rand() > 0.7;
       ctx.fillStyle = moss
-        ? `rgb(${shade - 14}, ${shade + 4}, ${shade - 18})`
+        ? `rgb(${shade - 16}, ${shade + 6}, ${shade - 20})`
         : `rgb(${shade + 8}, ${shade}, ${shade - 10})`;
-      ctx.fillRect(bx + 2, by + 2, colW - 4, rowH - 4);
-      ctx.strokeStyle = 'rgba(34, 29, 24, 0.72)';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(bx + 1, by + 1, colW - 2, rowH - 2);
+      ctx.fillRect(bx + 3, by + 3, colW - 6, rowH - 6);
+
+      // Subtle top highlight & bottom chisel shadow per stone block
+      ctx.fillStyle = 'rgba(255, 240, 220, 0.08)';
+      ctx.fillRect(bx + 3, by + 3, colW - 6, 6);
+      ctx.fillStyle = 'rgba(20, 16, 12, 0.24)';
+      ctx.fillRect(bx + 3, by + rowH - 9, colW - 6, 6);
+
+      ctx.strokeStyle = 'rgba(30, 25, 20, 0.78)';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(bx + 1.5, by + 1.5, colW - 3, rowH - 3);
     }
+  }
+
+  // Granite mineral speckles
+  for (let i = 0; i < 1400; i++) {
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(24,20,16,0.22)' : 'rgba(230,220,204,0.16)';
+    ctx.fillRect(rand() * size, rand() * size, 1.5 + rand() * 2, 1.5 + rand() * 2);
   }
 
   const stoneColor = new THREE.CanvasTexture(colCanvas);
@@ -263,21 +295,21 @@ function makeMasonryStoneTextures(maxAniso: number): {
   stoneColor.repeat.set(2, 2);
   stoneColor.anisotropy = maxAniso;
 
-  const bumpCanvas = makeNoiseCanvas(256, 36, 144, 1337);
+  const bumpCanvas = makeNoiseCanvas(512, 42, 148, 1337);
   const sCtx = bumpCanvas.getContext('2d')!;
-  sCtx.strokeStyle = 'rgba(18, 18, 18, 0.9)';
-  sCtx.lineWidth = 4;
+  sCtx.strokeStyle = 'rgba(16, 16, 16, 0.92)';
+  sCtx.lineWidth = 6;
   for (let row = 0; row < 8; row++) {
-    const y = row * 32;
+    const y = row * rowH;
     sCtx.beginPath();
     sCtx.moveTo(0, y);
-    sCtx.lineTo(256, y);
+    sCtx.lineTo(size, y);
     sCtx.stroke();
-    const off = row % 2 === 0 ? 0 : 32;
-    for (let x = off; x <= 256; x += 64) {
+    const off = row % 2 === 0 ? 0 : colW / 2;
+    for (let x = off; x <= size; x += colW) {
       sCtx.beginPath();
       sCtx.moveTo(x, y);
-      sCtx.lineTo(x, y + 32);
+      sCtx.lineTo(x, y + rowH);
       sCtx.stroke();
     }
   }
@@ -290,8 +322,52 @@ function makeMasonryStoneTextures(maxAniso: number): {
   return { stoneColor, stoneBump };
 }
 
+function makeBarkTextures(maxAniso: number): {
+  barkColor: THREE.CanvasTexture;
+  barkBump: THREE.CanvasTexture;
+} {
+  const size = 256;
+  const col = document.createElement('canvas');
+  col.width = size;
+  col.height = size;
+  const ctx = col.getContext('2d')!;
+  ctx.fillStyle = '#3d2a1d';
+  ctx.fillRect(0, 0, size, size);
+
+  const bump = makeNoiseCanvas(size, 36, 128, 4545);
+  const bCtx = bump.getContext('2d')!;
+
+  let seed = 8821;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  for (let i = 0; i < 95; i++) {
+    const x = rand() * size;
+    const w = 2 + rand() * 5;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(22, 14, 9, 0.56)' : 'rgba(92, 66, 44, 0.34)';
+    ctx.fillRect(x, 0, w, size);
+
+    bCtx.fillStyle = i % 3 === 0 ? 'rgba(24, 24, 24, 0.65)' : 'rgba(218, 218, 218, 0.38)';
+    bCtx.fillRect(x, 0, w, size);
+  }
+
+  const barkColor = new THREE.CanvasTexture(col);
+  barkColor.colorSpace = THREE.SRGBColorSpace;
+  barkColor.wrapS = THREE.RepeatWrapping;
+  barkColor.wrapT = THREE.RepeatWrapping;
+  barkColor.anisotropy = maxAniso;
+
+  const barkBump = new THREE.CanvasTexture(bump);
+  barkBump.wrapS = THREE.RepeatWrapping;
+  barkBump.wrapT = THREE.RepeatWrapping;
+  barkBump.anisotropy = maxAniso;
+  return { barkColor, barkBump };
+}
+
 /**
- * Crimson-burgundy clan war banner with weathered edges and pale-gold diamond sigil (seen in 00:00-00:07).
+ * Crimson-burgundy clan war banner with weathered edges and pale-gold diamond sigil.
  */
 function makeWarBannerTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -306,18 +382,15 @@ function makeWarBannerTexture(): THREE.CanvasTexture {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 128, 256);
 
-  // Subtle fabric weave
   ctx.fillStyle = 'rgba(20, 8, 6, 0.16)';
   for (let y = 0; y < 256; y += 6) {
     ctx.fillRect(0, y, 128, 2);
   }
 
-  // Gold side borders
   ctx.strokeStyle = '#d4a359';
   ctx.lineWidth = 4;
   ctx.strokeRect(8, 8, 112, 236);
 
-  // Clan Diamond Sigil
   ctx.save();
   ctx.translate(64, 96);
   ctx.strokeStyle = '#e5bd78';
@@ -350,17 +423,18 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
 
   const { groundColor, groundBump, groundRoughness } = makeDirtGroundTextures(maxAniso);
   const { stoneColor, stoneBump } = makeMasonryStoneTextures(maxAniso);
+  const { barkColor, barkBump } = makeBarkTextures(maxAniso);
 
   // Weathered cedar timber albedo + bump
   const woodCanvas = document.createElement('canvas');
   woodCanvas.width = 256;
   woodCanvas.height = 256;
   const wCtx = woodCanvas.getContext('2d')!;
-  wCtx.fillStyle = '#4e3625';
+  wCtx.fillStyle = '#523826';
   wCtx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 96; i++) {
-    const y = (i / 96) * 256;
-    wCtx.fillStyle = i % 3 === 0 ? 'rgba(26, 16, 10, 0.48)' : 'rgba(104, 72, 46, 0.35)';
+  for (let i = 0; i < 110; i++) {
+    const y = (i / 110) * 256;
+    wCtx.fillStyle = i % 3 === 0 ? 'rgba(24, 15, 9, 0.48)' : 'rgba(112, 78, 50, 0.36)';
     wCtx.fillRect(0, y, 256, 2 + (i % 3));
   }
   const woodColor = new THREE.CanvasTexture(woodCanvas);
@@ -381,9 +455,9 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   woodBump.anisotropy = maxAniso;
 
   // Woven fabric / leather micro-relief bump map for characters
-  const clothCanvas = makeNoiseCanvas(128, 22, 128, 991);
+  const clothCanvas = makeNoiseCanvas(128, 24, 128, 991);
   const clCtx = clothCanvas.getContext('2d')!;
-  clCtx.strokeStyle = 'rgba(90,90,90,0.35)';
+  clCtx.strokeStyle = 'rgba(90,90,90,0.38)';
   clCtx.lineWidth = 1;
   for (let i = 0; i < 128; i += 4) {
     clCtx.beginPath();
@@ -448,6 +522,8 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     stoneBump,
     woodColor,
     woodBump,
+    barkColor,
+    barkBump,
     clothBump,
     bannerColor,
     courtyardSky,
@@ -462,6 +538,8 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
       stoneBump.dispose();
       woodColor.dispose();
       woodBump.dispose();
+      barkColor.dispose();
+      barkBump.dispose();
       clothBump.dispose();
       bannerColor.dispose();
       courtyardSky.dispose();

@@ -20,6 +20,8 @@ import {
   DEFAULT_EQUIPPED_GEAR,
   FINALE_CINEMATIC_SCENES,
   GEAR_CATALOG,
+  HP_POTION_COOLDOWN_SEC,
+  INITIAL_HP_POTIONS,
   OPENING_CINEMATIC_SCENES,
   SKILL_TREE_DEFINITIONS,
   STAGE_CONFIGS,
@@ -158,6 +160,7 @@ interface SavedProgress {
   unlockedStageIndex: number;
   completedStages?: StageId[];
   hero: HeroStats;
+  hpTripledV1?: boolean;
   unlockedSkills?: SkillId[];
   equippedSkillId?: SkillId;
   unlockedGear?: GearId[];
@@ -235,15 +238,20 @@ export class ActionRpgEngine {
   private pStateTimer = 0;
   private pComboStep = 0;
   private pComboWindow = 0;
+  private pRapidStyleLabel: string | null = null;
   private pDidHitThisSwing = false;
   private pHitFlashTimer = 0;
   private pBlockAge = 0;
   private pSpecialCd = 0;
   private pSwordArtCd = 0;
   private pMagicArtCd = 0;
+  private hpPotions = INITIAL_HP_POTIONS;
+  private pPotionCd = 0;
   private pWalkCycle = 0;
   private pBufferedAction: 'light' | 'heavy' | 'dodge' | 'special' | 'sword_art' | 'magic_art' | null = null;
   private pBufferTimer = 0;
+  private pLightQueueCount = 0;
+  private pLastSwingStartMs = 0;
 
   // Camera rig state (heroic over-the-right-shoulder Elden Ring framing)
   private camYaw = 0;
@@ -264,7 +272,7 @@ export class ActionRpgEngine {
   private bannerMessage: string | null = null;
   private bannerTimer = 0;
 
-  // Input state (keyboard, mouse, and clickable on-screen HUD buttons)
+  // Input state (keyboard, mouse, clickable HUD buttons, and analog joystick)
   private keys = new Set<string>();
   private mouseBlockHeld = false;
   private virtualForward = false;
@@ -274,6 +282,8 @@ export class ActionRpgEngine {
   private virtualTurnLeft = false;
   private virtualTurnRight = false;
   private virtualBlockHeld = false;
+  private analogMoveX = 0;
+  private analogMoveY = 0;
   private lastPointerX: number | null = null;
   private lastPointerY: number | null = null;
 
@@ -317,7 +327,7 @@ export class ActionRpgEngine {
       powerPreference: 'high-performance',
     });
     this.renderer.setSize(width, height);
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 0.6 : Math.min(window.devicePixelRatio, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.18;
@@ -542,6 +552,9 @@ export class ActionRpgEngine {
           ...parsed.hero,
           spendableXp: typeof parsed.hero.spendableXp === 'number' ? parsed.hero.spendableXp : 0,
         };
+        if (!parsed.hpTripledV1) {
+          this.heroStats.maxHp = Math.max(360, Math.round(this.heroStats.maxHp * 3));
+        }
         const eff = this.getEffectiveStats();
         this.heroStats.hp = eff.maxHp;
         this.heroStats.mp = eff.maxMp;
@@ -566,6 +579,7 @@ export class ActionRpgEngine {
         unlockedStageIndex: this.unlockedStageIndex,
         completedStages: this.completedStages,
         hero: this.heroStats,
+        hpTripledV1: true,
         unlockedSkills: this.unlockedSkills,
         equippedSkillId: this.equippedSkillId,
         unlockedGear: this.unlockedGear,
@@ -590,6 +604,8 @@ export class ActionRpgEngine {
     this.activeBuff = null;
     this.pSwordArtCd = 0;
     this.pMagicArtCd = 0;
+    this.hpPotions = INITIAL_HP_POTIONS;
+    this.pPotionCd = 0;
     this.auraGroup.visible = false;
     applyHeroEquipmentToRig(this.heroRig, this.equippedGear, this.stageId);
     applyPlayerAvatarToRig(this.heroRig, this.avatarProfile);
@@ -670,12 +686,25 @@ export class ActionRpgEngine {
     }
   }
 
+  public setAnalogMove(x: number, y: number): void {
+    const mag = Math.hypot(x, y);
+    if (mag > 1) {
+      this.analogMoveX = x / mag;
+      this.analogMoveY = y / mag;
+    } else {
+      this.analogMoveX = x;
+      this.analogMoveY = y;
+    }
+  }
+
   public triggerAction(
-    action: 'light' | 'heavy' | 'dodge' | 'special' | 'sword_art' | 'magic_art' | 'interact'
+    action: 'light' | 'heavy' | 'dodge' | 'special' | 'sword_art' | 'magic_art' | 'interact' | 'potion'
   ): void {
     if (this.mode !== 'playing') return;
     if (action === 'interact') {
       this.handleInteract();
+    } else if (action === 'potion') {
+      this.useHpPotion();
     } else {
       this.queuePlayerAttack(action);
     }
@@ -741,7 +770,7 @@ export class ActionRpgEngine {
       xp -= xpToNext;
       level += 1;
       xpToNext = Math.round(xpToNext * 1.35);
-      maxHp += 20;
+      maxHp += 60;
       maxMp += 12;
       maxStamina += 10;
       attack += 4;
@@ -831,6 +860,8 @@ export class ActionRpgEngine {
       this.virtualTurnLeft = false;
       this.virtualTurnRight = false;
       this.virtualBlockHeld = false;
+      this.analogMoveX = 0;
+      this.analogMoveY = 0;
       if (document.pointerLockElement === this.renderer.domElement) {
         document.exitPointerLock?.();
       }
@@ -1020,10 +1051,16 @@ export class ActionRpgEngine {
     this.pStateTimer = 0;
     this.pComboStep = 0;
     this.pComboWindow = 0;
+    this.pRapidStyleLabel = null;
     this.pSpecialCd = 0;
     this.pSwordArtCd = 0;
     this.pMagicArtCd = 0;
+    this.hpPotions = INITIAL_HP_POTIONS;
+    this.pPotionCd = 0;
     this.pBufferedAction = null;
+    this.pBufferTimer = 0;
+    this.pLightQueueCount = 0;
+    this.pLastSwingStartMs = 0;
     this.activeBuff = null;
     this.auraGroup.visible = false;
     this.recentChestReward = null;
@@ -1066,6 +1103,7 @@ export class ActionRpgEngine {
     if (stageId !== 'dungeon') {
       this.sparringActive = true;
     }
+    this.renderer.render(this.scene, this.camera);
   }
 
   private buildStageEnvironment(stageId: StageId): void {
@@ -1090,10 +1128,10 @@ export class ActionRpgEngine {
 
     if (stageId === 'dungeon') {
       this.world = createDungeonWorld(this.tex, this.isSoftwareGl);
-      this.scene.background = new THREE.Color(0x1b110d);
-      this.scene.fog = new THREE.FogExp2(0x1b110d, 0.021);
-      this.keyLight.color.setHex(0xffa463);
-      this.keyLight.intensity = 1.65;
+      this.scene.background = new THREE.Color(0x261a14);
+      this.scene.fog = new THREE.FogExp2(0x261a14, 0.017);
+      this.keyLight.color.setHex(0xffac6c);
+      this.keyLight.intensity = 1.85;
     } else {
       this.world = createCourtyardWorld(this.tex, this.unlockedStageIndex >= 3, this.isSoftwareGl);
       this.scene.background = new THREE.Color(0x3b2d22);
@@ -1135,15 +1173,15 @@ export class ActionRpgEngine {
         { id: 'elite', label: 'Defeat Dread Ronin (Elite)', current: 0, target: 1, completed: false },
         { id: 'boss', label: 'Vanquish Kurogane (Boss)', current: 0, target: 1, completed: false },
       ];
-      // Outer Hall Demons
-      this.spawnEnemy('stalker', -4.5, 11.0, 220, 22, 5.8);
-      this.spawnEnemy('stalker', 4.5, 8.0, 220, 22, 5.8);
-      this.spawnEnemy('cultist', 0, 3.0, 195, 24, 3.8);
+      // Outer Hall Demons (3x HP pool to test rapid-slash styles, calmer attack cadence)
+      this.spawnEnemy('stalker', -4.5, 11.0, 1020, 18, 5.4);
+      this.spawnEnemy('stalker', 4.5, 8.0, 1020, 18, 5.4);
+      this.spawnEnemy('cultist', 0, 3.0, 930, 20, 3.6);
       // Inner Hall Demons
-      this.spawnEnemy('stalker', -4.2, -9.5, 235, 24, 6.0);
-      this.spawnEnemy('elite', 0, -11.5, 480, 30, 4.5);
+      this.spawnEnemy('stalker', -4.2, -9.5, 1080, 20, 5.6);
+      this.spawnEnemy('elite', 0, -11.5, 2220, 26, 4.3);
       // Boss Sanctum
-      this.spawnEnemy('boss', 0, -25.0, 1150, 38, 4.2);
+      this.spawnEnemy('boss', 0, -25.0, 5250, 34, 4.0);
     }
   }
 
@@ -1227,7 +1265,7 @@ export class ActionRpgEngine {
       attackRange,
       state: 'idle',
       stateTimer: 0,
-      attackCooldown: kind === 'master' ? 1.1 : 0.7,
+      attackCooldown: kind === 'master' ? 1.45 : 1.15,
       attackPattern: 0,
       didHitThisSwing: false,
       hitFlashTimer: 0,
@@ -1406,6 +1444,8 @@ export class ActionRpgEngine {
       this.queuePlayerAttack('heavy');
     } else if (code === 'KeyE') {
       this.handleInteract();
+    } else if (code === 'KeyH') {
+      this.useHpPotion();
     }
   };
 
@@ -1448,27 +1488,72 @@ export class ActionRpgEngine {
     }
   }
 
+  public useHpPotion(): void {
+    if (this.mode !== 'playing' || this.pState === 'dead') return;
+    if (this.hpPotions <= 0) {
+      this.setBanner('No HP Potions left!', 1.5);
+      return;
+    }
+    if (this.pPotionCd > 0) {
+      return;
+    }
+    const eff = this.getEffectiveStats();
+    if (this.heroStats.hp >= eff.maxHp) {
+      this.setBanner('HP is already full!', 1.3);
+      return;
+    }
+    this.hpPotions -= 1;
+    this.heroStats.hp = eff.maxHp;
+    this.pPotionCd = HP_POTION_COOLDOWN_SEC;
+    soundEngine.playHeal();
+    this.spawnBurst(this.px, 1.1, this.pz, 0x4ade80, 16);
+    this.spawnBurst(this.px, 1.4, this.pz, 0xfb7185, 10);
+    this.setBanner(`HP Potion Used — Full HP Restored! (${this.hpPotions} left)`, 1.9);
+    this.emitHudSnapshot(true);
+  }
+
   private queuePlayerAttack(
     action: 'light' | 'heavy' | 'dodge' | 'special' | 'sword_art' | 'magic_art'
   ): void {
+    if (action === 'light') {
+      this.pLightQueueCount = Math.min(4, this.pLightQueueCount + 1);
+      this.pBufferedAction = 'light';
+      this.pBufferTimer = 0.78;
+      // Consume immediately when already idle/moving/blocking so UI & pose respond on first click
+      this.tryConsumePlayerAction();
+      return;
+    }
+    this.pLightQueueCount = 0;
     this.pBufferedAction = action;
-    this.pBufferTimer = 0.34;
+    this.pBufferTimer = 0.42;
+    this.tryConsumePlayerAction();
   }
 
   private tryConsumePlayerAction(): void {
-    if (!this.pBufferedAction || this.pBufferTimer <= 0) return;
+    if ((!this.pBufferedAction || this.pBufferTimer <= 0) && this.pLightQueueCount <= 0) return;
     if (this.pState === 'dead' || this.pState === 'hurt') return;
 
+    const targetAction =
+      this.pBufferedAction && this.pBufferTimer > 0 ? this.pBufferedAction : 'light';
+
     const isArtOrDodge =
-      this.pBufferedAction === 'dodge' ||
-      this.pBufferedAction === 'sword_art' ||
-      this.pBufferedAction === 'magic_art';
+      targetAction === 'dodge' ||
+      targetAction === 'sword_art' ||
+      targetAction === 'magic_art';
+    const swingElapsedMs = performance.now() - this.pLastSwingStartMs;
+    const isLightCancel =
+      targetAction === 'light' &&
+      (this.pState.startsWith('light') || this.pState.startsWith('rapid_')) &&
+      (this.pStateTimer <= 0.23 || swingElapsedMs >= 115);
+
     const canInterrupt =
       this.pState === 'idle' ||
       this.pState === 'move' ||
       this.pState === 'block' ||
-      (this.pState === 'dodge' && this.pStateTimer <= 0.12 && this.pBufferedAction !== 'dodge') ||
-      (this.pState.startsWith('light') && this.pStateTimer <= 0.12) ||
+      (this.pState === 'dodge' && this.pStateTimer <= 0.12 && targetAction !== 'dodge') ||
+      isLightCancel ||
+      ((this.pState.startsWith('light') || this.pState.startsWith('rapid_')) &&
+        this.pStateTimer <= 0.21) ||
       (isArtOrDodge &&
         (this.pState === 'heavy' ||
           this.pState === 'special' ||
@@ -1478,9 +1563,37 @@ export class ActionRpgEngine {
 
     if (!canInterrupt) return;
 
-    const action = this.pBufferedAction;
-    this.pBufferedAction = null;
-    this.pBufferTimer = 0;
+    // Ensure ultra-fast rapid combo cancels still land the outgoing swing's damage
+    if (
+      (this.pState.startsWith('light') || this.pState.startsWith('rapid_')) &&
+      !this.pDidHitThisSwing
+    ) {
+      this.pDidHitThisSwing = true;
+      this.resolvePlayerMeleeHits(
+        this.pState as
+          | 'light1'
+          | 'light2'
+          | 'light3'
+          | 'rapid_flurry'
+          | 'rapid_crescent'
+          | 'rapid_finisher'
+      );
+    }
+
+    const action = targetAction;
+    if (action === 'light') {
+      this.pLightQueueCount = Math.max(0, this.pLightQueueCount - 1);
+      if (this.pLightQueueCount > 0) {
+        this.pBufferedAction = 'light';
+        this.pBufferTimer = 0.78;
+      } else {
+        this.pBufferedAction = null;
+        this.pBufferTimer = 0;
+      }
+    } else {
+      this.pBufferedAction = null;
+      this.pBufferTimer = 0;
+    }
 
     if (action === 'dodge') {
       if (this.heroStats.stamina < 18) return;
@@ -1732,25 +1845,66 @@ export class ActionRpgEngine {
     }
 
     if (action === 'light') {
-      if (this.heroStats.stamina < 9) return;
-      this.heroStats.stamina -= 9;
-      if (this.pComboWindow > 0 && this.pComboStep < 3) {
+      const isRapidStep = this.pComboWindow > 0 && this.pComboStep >= 3 && this.pComboStep < 6;
+      const stamCost = isRapidStep ? 6 : 9;
+      if (this.heroStats.stamina < stamCost) return;
+      this.heroStats.stamina -= stamCost;
+
+      if (this.pComboWindow > 0 && this.pComboStep < 6) {
         this.pComboStep += 1;
       } else {
         this.pComboStep = 1;
       }
-      this.pState = (`light${this.pComboStep}` as 'light1' | 'light2' | 'light3');
-      this.pStateTimer = 0.32;
-      this.pComboWindow = 0.62;
+
+      if (this.pComboStep <= 3) {
+        this.pState = `light${this.pComboStep}` as 'light1' | 'light2' | 'light3';
+        this.pStateTimer = 0.3;
+        this.pComboWindow = 1.25;
+        this.pRapidStyleLabel = null;
+        if (this.heroRig.slashArc) {
+          (this.heroRig.slashArc.material as THREE.MeshBasicMaterial).color.setHex(0x7dd3fc);
+        }
+        soundEngine.playSwordSwing(false);
+        if (this.pComboStep === 3) {
+          this.markObjective('combo', 1);
+        }
+      } else if (this.pComboStep === 4) {
+        this.pState = 'rapid_flurry';
+        this.pStateTimer = 0.28;
+        this.pComboWindow = 1.25;
+        this.pRapidStyleLabel = 'Twin-Fang Cross';
+        if (this.heroRig.slashArc) {
+          (this.heroRig.slashArc.material as THREE.MeshBasicMaterial).color.setHex(0xfb923c);
+        }
+        soundEngine.playSwordSwing(false);
+        this.spawnBurst(this.px, 1.15, this.pz, 0xfb923c, 9);
+      } else if (this.pComboStep === 5) {
+        this.pState = 'rapid_crescent';
+        this.pStateTimer = 0.32;
+        this.pComboWindow = 1.25;
+        this.pRapidStyleLabel = 'Tempest Crescent';
+        if (this.heroRig.slashArc) {
+          (this.heroRig.slashArc.material as THREE.MeshBasicMaterial).color.setHex(0x38bdf8);
+        }
+        soundEngine.playSpecialSlash();
+        this.spawnBurst(this.px, 1.15, this.pz, 0x38bdf8, 14);
+      } else {
+        this.pState = 'rapid_finisher';
+        this.pStateTimer = 0.42;
+        this.pComboWindow = 0.85;
+        this.pRapidStyleLabel = 'Heaven-Splitter';
+        if (this.heroRig.slashArc) {
+          (this.heroRig.slashArc.material as THREE.MeshBasicMaterial).color.setHex(0xfef08a);
+        }
+        soundEngine.playSpecialSlash();
+        this.spawnBurst(this.px, 1.25, this.pz, 0xf97316, 20);
+        this.trauma = Math.min(1, this.trauma + 0.32);
+      }
+
+      this.pLastSwingStartMs = performance.now();
       this.pDidHitThisSwing = false;
       this.aimTowardNearestOrCamera();
-      if (this.heroRig.slashArc) {
-        (this.heroRig.slashArc.material as THREE.MeshBasicMaterial).color.setHex(0x7dd3fc);
-      }
-      soundEngine.playSwordSwing(false);
-      if (this.pComboStep === 3) {
-        this.markObjective('combo', 1);
-      }
+      this.emitHudSnapshot(true);
     }
   }
 
@@ -1879,14 +2033,19 @@ export class ActionRpgEngine {
   }
 
   private getDesiredMoveVector(): { x: number; z: number; len: number } {
-    let f = 0;
-    let r = 0;
+    let f = -this.analogMoveY;
+    let r = this.analogMoveX;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp') || this.virtualForward) f += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown') || this.virtualBackward) f -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight') || this.virtualRight) r += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft') || this.virtualLeft) r -= 1;
 
-    if (f === 0 && r === 0) return { x: 0, z: 0, len: 0 };
+    const rawMag = Math.hypot(f, r);
+    if (rawMag < 0.08) return { x: 0, z: 0, len: 0 };
+
+    const clampMag = Math.min(1, rawMag);
+    const nf = f / rawMag;
+    const nr = r / rawMag;
 
     // Camera forward projected onto XZ plane
     const fwdX = -Math.sin(this.camYaw);
@@ -1894,14 +2053,9 @@ export class ActionRpgEngine {
     const rightX = Math.cos(this.camYaw);
     const rightZ = -Math.sin(this.camYaw);
 
-    let mx = fwdX * f + rightX * r;
-    let mz = fwdZ * f + rightZ * r;
-    const len = Math.hypot(mx, mz);
-    if (len > 0.001) {
-      mx /= len;
-      mz /= len;
-    }
-    return { x: mx, z: mz, len: 1 };
+    const mx = (fwdX * nf + rightX * nr) * clampMag;
+    const mz = (fwdZ * nf + rightZ * nr) * clampMag;
+    return { x: mx, z: mz, len: clampMag };
   }
 
   private scheduleNextFrame(): void {
@@ -1924,7 +2078,7 @@ export class ActionRpgEngine {
         this.frameId = window.setTimeout(poll, 5);
       } else {
         if (sync) gl.deleteSync(sync);
-        this.frameId = window.setTimeout(cb, 80);
+        this.frameId = window.setTimeout(cb, 16);
       }
     };
     this.frameId = window.setTimeout(poll, 5);
@@ -1935,7 +2089,7 @@ export class ActionRpgEngine {
     const now = performance.now();
     const rawDt = (now - this.lastTime) / 1000;
     this.lastTime = now;
-    const dt = Math.min(rawDt, this.isSoftwareGl ? 0.1 : 0.05);
+    const dt = Math.min(rawDt, this.isSoftwareGl ? 0.14 : 0.05);
 
     this.updateVisualFX(dt);
 
@@ -2049,6 +2203,7 @@ export class ActionRpgEngine {
     this.pSpecialCd = Math.max(0, this.pSpecialCd - dt);
     this.pSwordArtCd = Math.max(0, this.pSwordArtCd - dt);
     this.pMagicArtCd = Math.max(0, this.pMagicArtCd - dt);
+    this.pPotionCd = Math.max(0, this.pPotionCd - dt);
     this.pComboWindow = Math.max(0, this.pComboWindow - dt);
     this.pBufferTimer = Math.max(0, this.pBufferTimer - dt);
 
@@ -2081,11 +2236,21 @@ export class ActionRpgEngine {
     const stamMult = this.activeBuff?.stamMult ?? 1.0;
     const speedMult = (this.activeBuff?.speedMult ?? 1.0) * gearBonuses.moveSpeedMult;
 
-    if (this.pState !== 'dodge' && !this.pState.startsWith('light') && this.pState !== 'heavy') {
-      const stamRate = (blockingInput ? 7 : 22) * stamMult;
+    if (
+      this.pState !== 'dodge' &&
+      !this.pState.startsWith('light') &&
+      !this.pState.startsWith('rapid_') &&
+      this.pState !== 'heavy'
+    ) {
+      const stamRate = (blockingInput ? 8 : 24) * stamMult;
       this.heroStats.stamina = Math.min(eff.maxStamina, this.heroStats.stamina + stamRate * dt);
     }
     this.heroStats.mp = Math.min(eff.maxMp, this.heroStats.mp + 3.2 * dt);
+
+    if (this.pComboWindow <= 0 && (this.pState === 'idle' || this.pState === 'move')) {
+      this.pComboStep = 0;
+      this.pRapidStyleLabel = null;
+    }
 
     this.tryConsumePlayerAction();
 
@@ -2108,12 +2273,12 @@ export class ActionRpgEngine {
         this.pBlockAge = 0;
         if (moveVec.len > 0.05) {
           this.pState = 'move';
-          const spd = 6.6 * speedMult;
+          const spd = 6.8 * speedMult;
           this.pvx = moveVec.x * spd;
           this.pvz = moveVec.z * spd;
           const targetYaw = Math.atan2(moveVec.x, moveVec.z);
           this.pyaw = angleLerp(this.pyaw, targetYaw, 1 - Math.exp(-14 * dt));
-          this.pWalkCycle += spd * dt * 1.45;
+          this.pWalkCycle += spd * moveVec.len * dt * 1.65;
         } else {
           this.pState = 'idle';
           this.pvx *= Math.exp(-16 * dt);
@@ -2132,6 +2297,7 @@ export class ActionRpgEngine {
       if (this.pStateTimer <= 0) this.pState = 'idle';
     } else if (
       this.pState.startsWith('light') ||
+      this.pState.startsWith('rapid_') ||
       this.pState === 'heavy' ||
       this.pState === 'special' ||
       this.pState === 'sword_art' ||
@@ -2141,12 +2307,18 @@ export class ActionRpgEngine {
       const lungeSpeed =
         this.pState === 'sword_art'
           ? 8.2
-          : this.pState === 'heavy'
-            ? 4.2
-            : this.pState === 'magic_art'
-              ? 2.2
-              : 3.2;
-      const fwdLunge = this.pStateTimer > 0.16 ? lungeSpeed : 0;
+          : this.pState === 'rapid_finisher'
+            ? 7.4
+            : this.pState === 'rapid_flurry'
+              ? 6.2
+              : this.pState === 'rapid_crescent'
+                ? 4.6
+                : this.pState === 'heavy'
+                  ? 4.2
+                  : this.pState === 'magic_art'
+                    ? 2.2
+                    : 3.2;
+      const fwdLunge = this.pStateTimer > 0.14 ? lungeSpeed : 0;
       this.pvx = Math.sin(this.pyaw) * fwdLunge;
       this.pvz = Math.cos(this.pyaw) * fwdLunge;
 
@@ -2154,16 +2326,32 @@ export class ActionRpgEngine {
       const activeWin =
         this.pState === 'heavy'
           ? this.pStateTimer <= 0.28 && this.pStateTimer >= 0.12
-          : this.pState === 'special' || this.pState === 'sword_art'
-            ? this.pStateTimer <= 0.34 && this.pStateTimer >= 0.14
-            : this.pState === 'magic_art'
-              ? this.pStateTimer <= 0.38 && this.pStateTimer >= 0.16
-              : this.pStateTimer <= 0.22 && this.pStateTimer >= 0.08;
+          : this.pState === 'rapid_finisher'
+            ? this.pStateTimer <= 0.28 && this.pStateTimer >= 0.1
+            : this.pState === 'rapid_crescent'
+              ? this.pStateTimer <= 0.24 && this.pStateTimer >= 0.08
+              : this.pState === 'rapid_flurry'
+                ? this.pStateTimer <= 0.2 && this.pStateTimer >= 0.06
+                : this.pState === 'special' || this.pState === 'sword_art'
+                  ? this.pStateTimer <= 0.34 && this.pStateTimer >= 0.14
+                  : this.pState === 'magic_art'
+                    ? this.pStateTimer <= 0.38 && this.pStateTimer >= 0.16
+                    : this.pStateTimer <= 0.22 && this.pStateTimer >= 0.08;
 
       if (activeWin && !this.pDidHitThisSwing) {
         this.pDidHitThisSwing = true;
         this.resolvePlayerMeleeHits(
-          this.pState as 'light1' | 'light2' | 'light3' | 'heavy' | 'special' | 'sword_art' | 'magic_art'
+          this.pState as
+            | 'light1'
+            | 'light2'
+            | 'light3'
+            | 'rapid_flurry'
+            | 'rapid_crescent'
+            | 'rapid_finisher'
+            | 'heavy'
+            | 'special'
+            | 'sword_art'
+            | 'magic_art'
         );
       }
 
@@ -2205,16 +2393,26 @@ export class ActionRpgEngine {
     this.updateDrops(dt);
     this.updateChests(dt);
 
-    // Throttled HUD snapshot push (~12 Hz)
+    // HUD snapshot push (~24 Hz so overhead HP nameplate tracks Ren smoothly)
     this.hudEmitAccum += dt;
-    if (this.hudEmitAccum >= 0.08) {
+    if (this.hudEmitAccum >= 0.04) {
       this.hudEmitAccum = 0;
       this.emitHudSnapshot(false);
     }
   }
 
   private resolvePlayerMeleeHits(
-    attackType: 'light1' | 'light2' | 'light3' | 'heavy' | 'special' | 'sword_art' | 'magic_art'
+    attackType:
+      | 'light1'
+      | 'light2'
+      | 'light3'
+      | 'rapid_flurry'
+      | 'rapid_crescent'
+      | 'rapid_finisher'
+      | 'heavy'
+      | 'special'
+      | 'sword_art'
+      | 'magic_art'
   ): void {
     const specialDef = attackType === 'special' ? SKILL_TREE_DEFINITIONS[this.equippedSkillId] : null;
     const range =
@@ -2222,21 +2420,29 @@ export class ActionRpgEngine {
         ? 4.8
         : attackType === 'sword_art'
           ? 4.5
-          : specialDef?.id === 'inferno_whirlwind'
-            ? 4.4
-            : specialDef?.id === 'solar_dragon_slash'
-              ? 4.6
-              : specialDef?.id === 'flame_draw'
-                ? 3.8
-                : attackType === 'special'
-                  ? 4.2
-                  : attackType === 'heavy'
-                    ? 3.1
-                    : 2.75;
+          : attackType === 'rapid_finisher'
+            ? 3.75
+            : attackType === 'rapid_crescent'
+              ? 3.55
+              : attackType === 'rapid_flurry'
+                ? 3.15
+                : specialDef?.id === 'inferno_whirlwind'
+                  ? 4.4
+                  : specialDef?.id === 'solar_dragon_slash'
+                    ? 4.6
+                    : specialDef?.id === 'flame_draw'
+                      ? 3.8
+                      : attackType === 'special'
+                        ? 4.2
+                        : attackType === 'heavy'
+                          ? 3.1
+                          : 2.75;
     const halfAngle =
-      attackType === 'magic_art' || specialDef?.id === 'inferno_whirlwind'
-        ? Math.PI
-        : attackType === 'special' || attackType === 'sword_art'
+      attackType === 'magic_art' ||
+      attackType === 'rapid_crescent' ||
+      specialDef?.id === 'inferno_whirlwind'
+        ? Math.PI * 0.85
+        : attackType === 'special' || attackType === 'sword_art' || attackType === 'rapid_finisher'
           ? Math.PI * 0.65
           : Math.PI * 0.48;
     const isHeavy =
@@ -2244,6 +2450,8 @@ export class ActionRpgEngine {
       attackType === 'special' ||
       attackType === 'sword_art' ||
       attackType === 'magic_art' ||
+      attackType === 'rapid_crescent' ||
+      attackType === 'rapid_finisher' ||
       attackType === 'light3';
     const effAttack = this.getEffectiveStats().attack;
 
@@ -2642,11 +2850,11 @@ export class ActionRpgEngine {
             e.vx *= Math.exp(-8 * dt);
             e.vz *= Math.exp(-8 * dt);
             if (e.attackCooldown <= 0) {
-              this.beginEnemyWindup(e, 0.55, 1.9);
+              this.beginEnemyWindup(e, 0.58, 2.45);
             }
           }
         } else {
-          // Melee Chaser / Master / Elite / Boss
+          // Melee Chaser / Master / Elite / Boss (Calm attack pacing so players can execute full rapid combos)
           if (dist > e.attackRange * 0.88) {
             e.state = 'chase';
             e.vx = (dx / dist) * e.speed;
@@ -2655,28 +2863,27 @@ export class ActionRpgEngine {
             e.vx *= Math.exp(-10 * dt);
             e.vz *= Math.exp(-10 * dt);
             if (e.attackCooldown <= 0) {
-              // Master & Elite raise crisp tactical guards before counterattacking
-              if ((e.kind === 'master' || e.kind === 'elite') && Math.random() < 0.32) {
+              if ((e.kind === 'master' || e.kind === 'elite') && Math.random() < 0.28) {
                 e.state = 'block';
-                e.stateTimer = 0.65;
-                e.attackCooldown = 0.45;
+                e.stateTimer = 0.68;
+                e.attackCooldown = 0.72;
               } else {
                 const windup =
                   e.kind === 'boss'
-                    ? 0.62
+                    ? 0.66
                     : e.kind === 'master'
                       ? this.stageId === 'stage1'
-                        ? 0.56
-                        : 0.46
-                      : 0.48;
+                        ? 0.58
+                        : 0.5
+                      : 0.54;
                 const cd =
                   e.kind === 'boss'
-                    ? 1.25
+                    ? 1.75
                     : e.kind === 'master'
                       ? this.stageId === 'stage1'
-                        ? 1.15
-                        : 0.95
-                      : 1.18;
+                        ? 1.55
+                        : 1.35
+                      : 1.65;
                 this.beginEnemyWindup(e, windup, cd);
               }
             }
@@ -2685,7 +2892,7 @@ export class ActionRpgEngine {
           // Boss ranged pattern if player stays far
           if (e.kind === 'boss' && dist > 6.5 && e.attackCooldown <= 0) {
             e.attackPattern = 2;
-            this.beginEnemyWindup(e, 0.72, 1.8);
+            this.beginEnemyWindup(e, 0.78, 2.35);
           }
         }
       }
@@ -2818,15 +3025,18 @@ export class ActionRpgEngine {
     }
 
     if (this.heroStats.hp <= 0) {
+      this.pLightQueueCount = 0;
       this.handlePlayerDefeat();
     } else {
       this.pState = 'hurt';
       this.pStateTimer = 0.24;
+      this.pLightQueueCount = 0;
     }
   }
 
   private handlePlayerDefeat(): void {
     this.pState = 'dead';
+    this.pLightQueueCount = 0;
     soundEngine.playDefeat();
     this.setMode('defeat');
   }
@@ -3037,35 +3247,38 @@ export class ActionRpgEngine {
         rForearmX = -0.62;
         lForearmX = -0.62;
       } else if (arch === 'hero') {
-        // Low crouched agile sword-runner stride matching video footwork
-        bodyY = -0.11 + Math.abs(Math.sin(walkCycle)) * 0.065;
+        // Athletic realistic shinobi/samurai sprint: hip-shoulder counter-rotation, knee drive, recovery fold, katana tucked back
+        const s = Math.sin(walkCycle);
+        const c = Math.cos(walkCycle);
+        bodyY = -0.07 + Math.abs(s) * 0.072;
         torsoPitch = 0.36;
-        torsoYaw = 0.24 + Math.sin(walkCycle) * 0.14;
+        torsoYaw = s * 0.24;
         headPitch = -0.22;
-        const s = Math.sin(walkCycle);
-        legL = s * 0.56 - 0.18;
-        shinL = Math.max(0.24, -s * 0.65 + 0.54);
-        legR = -s * 0.56 - 0.18;
-        shinR = Math.max(0.24, s * 0.65 + 0.54);
-        rArmX = -0.42 + s * 0.22;
-        rForearmX = -0.78;
-        lArmX = -s * 0.45 - 0.22;
-        lForearmX = -0.85;
+        legL = s * 0.74 - 0.14;
+        shinL = s > 0 ? Math.max(0.14, (1 - s) * 0.48) : 0.92 + Math.abs(s) * 0.24;
+        legR = -s * 0.74 - 0.14;
+        shinR = -s > 0 ? Math.max(0.14, (1 + s) * 0.48) : 0.92 + Math.abs(s) * 0.24;
+        rArmX = -0.32 - s * 0.3;
+        rArmZ = -0.24;
+        rForearmX = -0.96 + c * 0.1;
+        lArmX = s * 0.68 - 0.16;
+        lArmZ = 0.18;
+        lForearmX = -1.06 + Math.max(0, s) * 0.28;
       } else {
-        // Grounded measured steps for Master Kenji & upright armored warriors
-        bodyY = Math.abs(Math.sin(walkCycle)) * 0.055;
-        torsoPitch = arch === 'master' ? 0.1 : 0.24;
-        torsoYaw = Math.sin(walkCycle) * 0.1;
-        headPitch = -0.06;
+        // Natural athletic stride for Master Kenji & demon warriors
         const s = Math.sin(walkCycle);
-        legL = s * 0.48;
-        shinL = Math.max(0.08, -s * 0.58 + 0.28);
-        legR = -s * 0.48;
-        shinR = Math.max(0.08, s * 0.58 + 0.28);
-        rArmX = -0.36 + s * 0.2;
-        rForearmX = -0.68;
-        lArmX = -s * 0.42 - 0.18;
-        lForearmX = -0.68;
+        bodyY = Math.abs(s) * 0.06;
+        torsoPitch = arch === 'master' ? 0.12 : 0.24;
+        torsoYaw = s * 0.14;
+        headPitch = -0.06;
+        legL = s * 0.56;
+        shinL = s > 0 ? 0.16 : 0.68 + Math.abs(s) * 0.22;
+        legR = -s * 0.56;
+        shinR = -s > 0 ? 0.16 : 0.68 + Math.abs(s) * 0.22;
+        rArmX = -0.36 - s * 0.24;
+        rForearmX = -0.74;
+        lArmX = s * 0.48 - 0.16;
+        lForearmX = -0.78;
       }
     } else if (state === 'block') {
       torsoPitch = 0.14;
@@ -3107,39 +3320,85 @@ export class ActionRpgEngine {
       legR = 0.24;
       shinR = 0.36;
     } else if (state === 'light1') {
-      const p = 1 - Math.min(1, timer / 0.32);
-      torsoPitch = THREE.MathUtils.lerp(0.05, 0.26, p);
-      torsoYaw = THREE.MathUtils.lerp(-0.85, 0.85, p);
-      rArmX = THREE.MathUtils.lerp(-1.55, -0.34, p);
-      rArmZ = THREE.MathUtils.lerp(-0.95, 0.88, p);
-      rForearmX = THREE.MathUtils.lerp(-1.12, -0.18, p);
-      lArmX = THREE.MathUtils.lerp(-0.8, 0.35, p);
-      legL = -0.22;
-      shinL = 0.42;
-      legR = 0.25;
+      const p = 1 - Math.min(1, timer / 0.3);
+      torsoPitch = THREE.MathUtils.lerp(0.06, 0.28, p);
+      torsoYaw = THREE.MathUtils.lerp(-0.92, 0.92, p);
+      rArmX = THREE.MathUtils.lerp(-1.62, -0.32, p);
+      rArmZ = THREE.MathUtils.lerp(-0.98, 0.9, p);
+      rForearmX = THREE.MathUtils.lerp(-1.14, -0.16, p);
+      lArmX = THREE.MathUtils.lerp(-0.82, 0.38, p);
+      legL = -0.26;
+      shinL = 0.48;
+      legR = 0.28;
       shinR = 0.32;
-      slashOpacity = p > 0.18 && p < 0.82 ? 0.78 : 0;
+      slashOpacity = p > 0.16 && p < 0.84 ? 0.8 : 0;
     } else if (state === 'light2') {
-      const p = 1 - Math.min(1, timer / 0.32);
-      torsoPitch = THREE.MathUtils.lerp(0.24, 0.08, p);
-      torsoYaw = THREE.MathUtils.lerp(0.85, -0.92, p);
-      rArmX = THREE.MathUtils.lerp(-0.42, -1.48, p);
-      rArmZ = THREE.MathUtils.lerp(0.9, -0.95, p);
-      rForearmX = THREE.MathUtils.lerp(-0.26, -0.86, p);
-      lArmX = THREE.MathUtils.lerp(0.32, -0.78, p);
-      legL = 0.22;
-      shinL = 0.36;
-      legR = -0.24;
-      shinR = 0.44;
-      slashOpacity = p > 0.18 && p < 0.82 ? 0.84 : 0;
+      const p = 1 - Math.min(1, timer / 0.3);
+      torsoPitch = THREE.MathUtils.lerp(0.26, 0.06, p);
+      torsoYaw = THREE.MathUtils.lerp(0.92, -0.96, p);
+      rArmX = THREE.MathUtils.lerp(-0.4, -1.52, p);
+      rArmZ = THREE.MathUtils.lerp(0.92, -0.98, p);
+      rForearmX = THREE.MathUtils.lerp(-0.24, -0.88, p);
+      lArmX = THREE.MathUtils.lerp(0.35, -0.8, p);
+      legL = 0.24;
+      shinL = 0.34;
+      legR = -0.26;
+      shinR = 0.46;
+      slashOpacity = p > 0.16 && p < 0.84 ? 0.86 : 0;
     } else if (state === 'light3') {
-      const p = 1 - Math.min(1, timer / 0.32);
+      const p = 1 - Math.min(1, timer / 0.3);
       bodyRotY = arch === 'hero' ? p * Math.PI * 2 : 0;
       bodyY = Math.sin(p * Math.PI) * 0.36;
-      torsoPitch = THREE.MathUtils.lerp(-0.22, 0.38, p);
-      rArmX = THREE.MathUtils.lerp(-2.35, 0.42, p);
+      torsoPitch = THREE.MathUtils.lerp(-0.22, 0.4, p);
+      rArmX = THREE.MathUtils.lerp(-2.35, 0.44, p);
       rForearmX = THREE.MathUtils.lerp(-0.6, -0.15, p);
-      slashOpacity = p > 0.24 && p < 0.86 ? 0.9 : 0;
+      slashOpacity = p > 0.22 && p < 0.86 ? 0.92 : 0;
+    } else if (state === 'rapid_flurry') {
+      // Twin-Fang Cross Slash: rapid X-whip strike with sharp shoulder torque
+      const p = 1 - Math.min(1, timer / 0.27);
+      const flip = p < 0.5 ? p * 2 : (p - 0.5) * 2;
+      torsoPitch = 0.32;
+      torsoYaw = p < 0.5 ? THREE.MathUtils.lerp(-1.05, 1.05, flip) : THREE.MathUtils.lerp(1.05, -1.05, flip);
+      rArmX = p < 0.5 ? THREE.MathUtils.lerp(-1.7, -0.3, flip) : THREE.MathUtils.lerp(-0.3, -1.6, flip);
+      rArmZ = p < 0.5 ? THREE.MathUtils.lerp(-1.1, 1.05, flip) : THREE.MathUtils.lerp(1.05, -1.1, flip);
+      rForearmX = -0.28;
+      lArmX = -0.55;
+      lForearmX = -1.1;
+      legL = -0.36;
+      shinL = 0.64;
+      legR = 0.32;
+      shinR = 0.42;
+      slashOpacity = p > 0.1 && p < 0.9 ? 0.94 : 0;
+    } else if (state === 'rapid_crescent') {
+      // Tempest Crescent: wide 360° whirlwind horizontal katana sweep
+      const p = 1 - Math.min(1, timer / 0.32);
+      bodyRotY = -p * Math.PI * 2;
+      bodyY = -0.12 + Math.sin(p * Math.PI) * 0.14;
+      torsoPitch = 0.26;
+      torsoYaw = 0.45;
+      rArmX = -1.36;
+      rArmZ = THREE.MathUtils.lerp(-1.15, 1.15, p);
+      rForearmX = -0.15;
+      lArmX = -0.45;
+      lArmZ = 0.72;
+      legL = -0.34;
+      shinL = 0.62;
+      legR = 0.28;
+      shinR = 0.42;
+      slashOpacity = p > 0.12 && p < 0.88 ? 0.96 : 0;
+    } else if (state === 'rapid_finisher') {
+      // Heaven-Splitter Iaido: leaping aerial descent slam
+      const p = 1 - Math.min(1, timer / 0.42);
+      bodyY = Math.sin(p * Math.PI) * 0.58;
+      torsoPitch = p < 0.38 ? THREE.MathUtils.lerp(0.1, -0.4, p / 0.38) : THREE.MathUtils.lerp(-0.4, 0.55, (p - 0.38) / 0.62);
+      rArmX = p < 0.38 ? THREE.MathUtils.lerp(-0.8, -2.65, p / 0.38) : THREE.MathUtils.lerp(-2.65, 0.62, (p - 0.38) / 0.62);
+      rForearmX = p < 0.38 ? -0.45 : -0.1;
+      lArmX = p < 0.38 ? -2.2 : 0.42;
+      legL = -0.44;
+      shinL = 0.82;
+      legR = 0.34;
+      shinR = 0.48;
+      slashOpacity = p > 0.35 && p < 0.9 ? 1.0 : 0;
     } else if (
       state === 'heavy' ||
       state === 'special' ||
@@ -3187,7 +3446,7 @@ export class ActionRpgEngine {
     } else {
       rig.bodyPivot.rotation.x = THREE.MathUtils.lerp(rig.bodyPivot.rotation.x, 0, k);
     }
-    if ((state === 'light3' || state === 'magic_art') && arch === 'hero') {
+    if ((state === 'light3' || state === 'magic_art' || state === 'rapid_crescent') && arch === 'hero') {
       rig.bodyPivot.rotation.y = bodyRotY;
     } else {
       rig.bodyPivot.rotation.y = THREE.MathUtils.lerp(rig.bodyPivot.rotation.y, 0, k);
@@ -3224,6 +3483,7 @@ export class ActionRpgEngine {
         state === 'move' ||
         state === 'dodge' ||
         state === 'light3' ||
+        state.startsWith('rapid_') ||
         state === 'heavy' ||
         state === 'special' ||
         state === 'sword_art' ||
@@ -3256,7 +3516,16 @@ export class ActionRpgEngine {
 
     if (rig.slashArc) {
       (rig.slashArc.material as THREE.MeshBasicMaterial).opacity = slashOpacity;
-      rig.slashArc.rotation.z = state === 'light2' ? Math.PI : 0;
+      rig.slashArc.rotation.z =
+        state === 'light2'
+          ? Math.PI
+          : state === 'rapid_flurry'
+            ? (1 - Math.min(1, timer / 0.27)) * Math.PI * 1.5
+            : state === 'rapid_crescent'
+              ? -(1 - Math.min(1, timer / 0.32)) * Math.PI * 2
+              : 0;
+      const arcScale = state === 'rapid_crescent' || state === 'rapid_finisher' ? 1.35 : 1.0;
+      rig.slashArc.scale.setScalar(arcScale);
     }
   }
 
@@ -3380,6 +3649,20 @@ export class ActionRpgEngine {
 
     const gearBonuses = computeGearBonuses(this.equippedGear);
     const eff = this.getEffectiveStats();
+
+    // Project Ren's overhead anchor to 2D viewport % for floating HP bar + adjacent name
+    let heroScreenPos: { x: number; y: number } | null = null;
+    if (this.mode === 'playing' && this.heroRig.root.visible) {
+      _v1.set(this.px, 2.04, this.pz);
+      _v1.project(this.camera);
+      if (_v1.z > -1 && _v1.z < 1 && Math.abs(_v1.x) <= 1.04 && Math.abs(_v1.y) <= 1.04) {
+        heroScreenPos = {
+          x: (_v1.x * 0.5 + 0.5) * 100,
+          y: (-_v1.y * 0.5 + 0.5) * 100,
+        };
+      }
+    }
+
     const snap: HudSnapshot = {
       mode: this.mode,
       stageId: this.stageId,
@@ -3391,8 +3674,11 @@ export class ActionRpgEngine {
         mp: Math.round(eff.mp),
         stamina: Math.round(eff.stamina),
       },
+      heroName: 'Ren',
+      heroScreenPos,
       gearBonuses,
       comboCount: this.pComboStep,
+      rapidStyleLabel: this.pRapidStyleLabel,
       specialCooldown: Number(this.pSpecialCd.toFixed(1)),
       specialMaxCooldown: equippedDef.cooldown,
       swordArtCooldown: Number(this.pSwordArtCd.toFixed(1)),
@@ -3420,6 +3706,10 @@ export class ActionRpgEngine {
       unlockedStageIndex: this.unlockedStageIndex,
       completedStages: [...this.completedStages],
       bannerMessage: this.bannerMessage,
+      hpPotions: this.hpPotions,
+      hpPotionMax: INITIAL_HP_POTIONS,
+      hpPotionCooldown: Number(this.pPotionCd.toFixed(1)),
+      hpPotionMaxCooldown: HP_POTION_COOLDOWN_SEC,
     };
 
     this.onHudUpdate(snap);

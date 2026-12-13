@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -7,6 +7,7 @@ import {
   BookOpen,
   Compass,
   Flame,
+  FlaskConical,
   PackageOpen,
   Pause,
   RotateCcw,
@@ -35,8 +36,9 @@ interface GameHudProps {
   onOpenInventory: () => void;
   onCycleSkill: () => void;
   onVirtualInput: (key: VirtualKey, active: boolean) => void;
+  onAnalogMove: (x: number, y: number) => void;
   onTriggerAction: (
-    action: 'light' | 'heavy' | 'dodge' | 'special' | 'sword_art' | 'magic_art' | 'interact'
+    action: 'light' | 'heavy' | 'dodge' | 'special' | 'sword_art' | 'magic_art' | 'interact' | 'potion'
   ) => void;
 }
 
@@ -51,9 +53,41 @@ export const GameHud: React.FC<GameHudProps> = ({
   onOpenInventory,
   onCycleSkill,
   onVirtualInput,
+  onAnalogMove,
   onTriggerAction,
 }) => {
   const { hero, bossTarget, activeTarget, objectives, activeBuff, recentChestReward } = hud;
+  const joystickRef = useRef<HTMLDivElement | null>(null);
+  const joystickPointerIdRef = useRef<number | null>(null);
+  const [joystickThumb, setJoystickThumb] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [joystickActive, setJoystickActive] = useState(false);
+
+  const updateJoystickFromClient = (clientX: number, clientY: number) => {
+    const el = joystickRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+    const maxR = rect.width * 0.34;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxR) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
+    }
+    const nx = dx / maxR;
+    const ny = dy / maxR;
+    setJoystickThumb({ x: dx, y: dy });
+    onAnalogMove(nx, ny);
+  };
+
+  const resetJoystick = () => {
+    joystickPointerIdRef.current = null;
+    setJoystickActive(false);
+    setJoystickThumb({ x: 0, y: 0 });
+    onAnalogMove(0, 0);
+  };
   const hpPct = Math.max(0, Math.min(100, (hero.hp / hero.maxHp) * 100));
   const mpPct = Math.max(0, Math.min(100, (hero.mp / hero.maxMp) * 100));
   const stamPct = Math.max(0, Math.min(100, (hero.stamina / hero.maxStamina) * 100));
@@ -83,19 +117,59 @@ export const GameHud: React.FC<GameHudProps> = ({
     onPointerCancel: () => onVirtualInput(key, false),
   });
 
+  const lastTapMsRef = useRef<Record<string, number>>({});
+
+  const fireTapAction = (
+    action: 'light' | 'heavy' | 'dodge' | 'special' | 'sword_art' | 'magic_art' | 'interact' | 'potion'
+  ) => {
+    const now = performance.now();
+    const prev = lastTapMsRef.current[action] ?? 0;
+    if (now - prev < 95) return;
+    lastTapMsRef.current[action] = now;
+    onTriggerAction(action);
+  };
+
   const tapAction = (
-    action: 'light' | 'heavy' | 'dodge' | 'special' | 'sword_art' | 'magic_art' | 'interact'
+    action: 'light' | 'heavy' | 'dodge' | 'special' | 'sword_art' | 'magic_art' | 'interact' | 'potion'
   ) => ({
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
       e.preventDefault();
       e.stopPropagation();
       e.currentTarget.blur();
-      onTriggerAction(action);
+      fireTapAction(action);
+    },
+    onClick: (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.currentTarget.blur();
+      fireTapAction(action);
     },
   });
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3 sm:p-5">
+      {/* Floating Overhead Player HP Bar + Adjacent Small Name */}
+      {hud.mode === 'playing' && hud.heroScreenPos && (
+        <div
+          data-testid="overhead-hero-hud"
+          className="pointer-events-none fixed z-10 flex -translate-x-1/2 -translate-y-full items-center gap-1.5 rounded border border-[#d89c4a]/50 bg-[#120b08]/88 px-2 py-0.5 shadow-lg"
+          style={{
+            left: `${hud.heroScreenPos.x}%`,
+            top: `${hud.heroScreenPos.y}%`,
+          }}
+        >
+          <div className="h-1.5 w-20 overflow-hidden rounded-full bg-[#2a110e] ring-1 ring-black/60">
+            <div
+              className="h-full bg-[#dc2626] transition-all duration-100"
+              style={{ width: `${hpPct}%` }}
+            />
+          </div>
+          <span className="font-display text-[10px] font-semibold tracking-wide text-[#f5ebd8] drop-shadow whitespace-nowrap">
+            {hud.heroName}
+          </span>
+        </div>
+      )}
+
       {/* Top Row: Hero Vitals (Left) · Target/Boss Bar (Center) · Stage & Utility (Right) */}
       <div className="flex items-start justify-between gap-3">
         {/* Hero Vitals Cluster */}
@@ -402,10 +476,142 @@ export const GameHud: React.FC<GameHudProps> = ({
         )}
       </div>
 
+      {/* Right-Side Circular HP Potion Bottle Button (35 charges, Full HP, 3s Cooldown) */}
+      {(() => {
+        const potionReady = hud.hpPotions > 0 && hud.hpPotionCooldown <= 0;
+        const cdFrac =
+          hud.hpPotionMaxCooldown > 0
+            ? Math.max(0, Math.min(1, hud.hpPotionCooldown / hud.hpPotionMaxCooldown))
+            : 0;
+        const circumference = 2 * Math.PI * 25;
+        return (
+          <div className="pointer-events-auto fixed right-4 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1 select-none sm:right-5">
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="hp-potion-button"
+              aria-label={`Use HP Potion (${hud.hpPotions} remaining)`}
+              {...tapAction('potion')}
+              title={`HP Potion [H] — Full HP Recovery · 3s Cooldown (${hud.hpPotions} left)`}
+              className={`relative flex h-14 w-14 cursor-pointer items-center justify-center rounded-full border-2 shadow-2xl transition-transform active:scale-95 ${
+                hud.hpPotions <= 0
+                  ? 'border-[#574239]/50 bg-[#140d0a]/85 text-[#7a6457]'
+                  : potionReady
+                    ? 'border-[#ef4444] bg-[#361110]/95 text-[#fecaca] shadow-[0_0_20px_rgba(239,68,68,0.4)] hover:border-[#fca5a5] hover:bg-[#491514]'
+                    : 'border-[#991b1b]/55 bg-[#1c0c0c]/92 text-[#fca5a5]/70'
+              }`}
+            >
+              {hud.hpPotionCooldown > 0 && (
+                <svg
+                  viewBox="0 0 56 56"
+                  className="pointer-events-none absolute inset-0 h-full w-full -rotate-90"
+                >
+                  <circle
+                    cx="28"
+                    cy="28"
+                    r="25"
+                    fill="none"
+                    stroke="rgba(252,165,165,0.85)"
+                    strokeWidth="3"
+                    strokeDasharray={circumference}
+                    strokeDashoffset={circumference * (1 - cdFrac)}
+                  />
+                </svg>
+              )}
+
+              {hud.hpPotionCooldown > 0 ? (
+                <span className="font-mono-num text-xs font-bold text-[#fef2f2]">
+                  {hud.hpPotionCooldown.toFixed(1)}s
+                </span>
+              ) : (
+                <FlaskConical
+                  className={`h-6 w-6 ${
+                    hud.hpPotions > 0 ? 'text-[#f87171]' : 'text-[#6e5a4f]'
+                  }`}
+                />
+              )}
+
+              <span
+                data-testid="hp-potion-count"
+                className="font-mono-num absolute -right-1 -bottom-1 flex h-5 min-w-5 items-center justify-center rounded-full border border-[#ecc284]/75 bg-[#140d0a] px-1 text-[10px] font-bold text-[#fef3c7] shadow"
+              >
+                {hud.hpPotions}
+              </span>
+            </button>
+            <span className="font-mono-num rounded bg-[#140d0a]/85 px-1.5 py-0.5 text-[9px] font-semibold tracking-wide text-[#fca5a5] uppercase">
+              HP [H]
+            </span>
+          </div>
+        );
+      })()}
+
       {/* Bottom Interactive Control Deck: Movement/Camera Pad (Left) + Combat Action Buttons (Right) */}
       <div className="flex items-end justify-between gap-3">
-        {/* Bottom-Left Clickable/Holdable Movement & Camera Pad */}
-        <div className="pointer-events-auto flex items-end gap-2.5 rounded border border-[#d89c4a]/25 bg-[#140d0a]/88 p-2.5 shadow-xl touch-none select-none">
+        {/* Bottom-Left 360° Analog Joystick + Clickable/Holdable Movement & Camera Pad */}
+        <div className="pointer-events-auto flex items-center gap-3 rounded border border-[#d89c4a]/25 bg-[#140d0a]/88 p-2.5 shadow-xl touch-none select-none">
+          {/* 360° Analog Steering Joystick */}
+          <div className="flex flex-col items-center gap-1">
+            <div
+              ref={joystickRef}
+              data-testid="hud-joystick"
+              role="slider"
+              aria-label="Analog Movement Joystick"
+              aria-valuemin={-1}
+              aria-valuemax={1}
+              aria-valuenow={Math.round(Math.hypot(joystickThumb.x, joystickThumb.y))}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                joystickPointerIdRef.current = e.pointerId;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                setJoystickActive(true);
+                updateJoystickFromClient(e.clientX, e.clientY);
+              }}
+              onPointerMove={(e) => {
+                if (joystickPointerIdRef.current !== e.pointerId) return;
+                e.preventDefault();
+                updateJoystickFromClient(e.clientX, e.clientY);
+              }}
+              onPointerUp={(e) => {
+                if (joystickPointerIdRef.current !== e.pointerId) return;
+                e.preventDefault();
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+                resetJoystick();
+              }}
+              onPointerCancel={(e) => {
+                if (joystickPointerIdRef.current !== e.pointerId) return;
+                resetJoystick();
+              }}
+              className={`relative flex h-20 w-20 cursor-grab items-center justify-center rounded-full border-2 transition-colors active:cursor-grabbing ${
+                joystickActive
+                  ? 'border-[#ecc284] bg-[#291b12]'
+                  : 'border-[#d89c4a]/45 bg-[#1b120d]'
+              }`}
+            >
+              {/* Subtle Crosshair Guide */}
+              <div className="pointer-events-none absolute inset-2 rounded-full border border-dashed border-[#d89c4a]/25" />
+              <div className="pointer-events-none absolute h-px w-12 bg-[#d89c4a]/20" />
+              <div className="pointer-events-none absolute h-12 w-px bg-[#d89c4a]/20" />
+              {/* Movable Thumb Knob */}
+              <div
+                data-testid="hud-joystick-knob"
+                className={`pointer-events-none h-8 w-8 rounded-full border shadow-lg transition-transform duration-75 ${
+                  joystickActive
+                    ? 'border-[#fef3c7] bg-[#d89c4a]'
+                    : 'border-[#ecc284]/80 bg-[#7a522a]'
+                }`}
+                style={{
+                  transform: `translate3d(${joystickThumb.x}px, ${joystickThumb.y}px, 0)`,
+                }}
+              />
+            </div>
+            <span className="text-[9px] font-semibold tracking-wider text-[#d6c2a5] uppercase">
+              Run Stick
+            </span>
+          </div>
+
           <div className="grid grid-cols-3 gap-1">
             <button
               type="button"
@@ -476,18 +682,34 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
 
         {/* Bottom-Right Clickable/Holdable Combat Action Cluster */}
-        <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5 rounded border border-[#d89c4a]/25 bg-[#140d0a]/88 p-2.5 shadow-xl touch-none select-none">
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label="Light Slash"
-            {...tapAction('light')}
-            className="flex h-11 cursor-pointer items-center gap-1.5 rounded border border-[#b93228]/70 bg-[#361411] px-3 text-xs font-bold text-[#fef2f2] hover:bg-[#4d1c18] active:scale-[0.97] whitespace-nowrap"
-          >
-            <Swords className="h-3.5 w-3.5 text-[#f87171]" />
-            <span>{hud.comboCount > 0 ? `Slash (${hud.comboCount}/3)` : 'Slash'}</span>
-            <span className="font-mono-num rounded bg-black/40 px-1 text-[9px] text-[#fca5a5]">LMB</span>
-          </button>
+        <div className="relative flex flex-col items-end gap-1.5">
+          {hud.rapidStyleLabel && (
+            <div
+              data-testid="rapid-style-badge"
+              className="pointer-events-none rounded border border-[#fbbf24]/85 bg-[#3b1510]/95 px-3 py-1 text-xs font-bold tracking-wide text-[#fef3c7] shadow-lg uppercase"
+            >
+              Sword Style: {hud.rapidStyleLabel} ({hud.comboCount}/6)
+            </div>
+          )}
+
+          <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5 rounded border border-[#d89c4a]/25 bg-[#140d0a]/88 p-2.5 shadow-xl touch-none select-none">
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Light Slash"
+              {...tapAction('light')}
+              className={`flex h-11 w-32 cursor-pointer items-center justify-between gap-1.5 rounded border px-3 text-xs font-bold active:scale-[0.97] whitespace-nowrap transition-colors ${
+                hud.comboCount >= 4
+                  ? 'border-[#fbbf24] bg-[#4c1a14] text-[#fef3c7] shadow-lg'
+                  : 'border-[#b93228]/70 bg-[#361411] text-[#fef2f2] hover:bg-[#4d1c18]'
+              }`}
+            >
+              <span className="flex items-center gap-1.5">
+                <Swords className={`h-3.5 w-3.5 shrink-0 ${hud.comboCount >= 4 ? 'text-[#fbbf24]' : 'text-[#f87171]'}`} />
+                <span>{hud.comboCount > 0 ? `Slash ${hud.comboCount}/6` : 'Slash'}</span>
+              </span>
+              <span className="font-mono-num rounded bg-black/40 px-1 text-[9px] text-[#fca5a5]">LMB</span>
+            </button>
 
           <button
             type="button"
@@ -619,6 +841,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             <span>Use</span>
             <span className="font-mono-num rounded bg-black/40 px-1 text-[9px] text-[#ecc284]">E</span>
           </button>
+          </div>
         </div>
       </div>
     </div>

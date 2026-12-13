@@ -73,10 +73,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               e.currentTarget.blur();
               onOpenFaceCapture();
             }}
-            className="flex cursor-pointer items-center gap-1.5 rounded border border-[#ecc284]/60 bg-[#2b1b11]/95 px-3.5 py-2 text-xs font-semibold tracking-wider text-[#fef3c7] uppercase transition-colors hover:border-[#fde68a] hover:bg-[#3a2417] whitespace-nowrap shrink-0"
+            aria-label="Customize Hero Face"
+            title={customHeroPortrait ? 'Update Hero Face Avatar' : 'Customize Hero Face'}
+            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded border border-[#ecc284]/60 bg-[#2b1b11]/95 text-[#ecc284] transition-colors hover:border-[#fde68a] hover:bg-[#3a2417] hover:text-[#fef3c7] shrink-0"
           >
-            <Camera className="h-3.5 w-3.5 text-[#ecc284]" />
-            <span>{customHeroPortrait ? 'Change Face Avatar' : 'Your Face Avatar'}</span>
+            <Camera className="h-4 w-4" />
           </button>
 
           <button
@@ -232,7 +233,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       </div>
 
       {/* Bottom Safe-Margin Control Hint */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded border border-[#d89c4a]/20 bg-[#120c09]/88 px-4 py-2.5 text-xs text-[#d6c2a5] backdrop-blur-sm">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded border border-[#d89c4a]/20 bg-[#120c09]/92 px-4 py-2.5 text-xs text-[#d6c2a5]">
         <span>
           On-Screen Buttons or WASD Move · Mouse / Cam ◀▶ Rotate · LMB/RMB Strike · Q Skill · R Sword Art · C Magic Art · Space Dodge
         </span>

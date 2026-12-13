@@ -263,6 +263,23 @@ class SoundEngine {
     });
   }
 
+  public playHeal(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [440, 554.37, 659.25, 880].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + i * 0.055);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.11, now + i * 0.055);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.055 + 0.34);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(now + i * 0.055);
+      osc.stop(now + i * 0.055 + 0.36);
+    });
+  }
+
   public playScrollUnfurl(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;

@@ -137,10 +137,12 @@ function makeKatana(bladeLen = 1.2, bladeColor = 0xdbe4ee, glowColor = 0x000000)
     bevelSegments: 1,
   });
   bladeGeo.center();
-  const bladeMat = new THREE.MeshStandardMaterial({
+  const bladeMat = new THREE.MeshPhysicalMaterial({
     color: bladeColor,
     roughness: 0.14,
-    metalness: 0.94,
+    metalness: 0.95,
+    clearcoat: 0.35,
+    clearcoatRoughness: 0.12,
     emissive: glowColor,
     emissiveIntensity: glowColor ? 0.9 : 0,
   });
@@ -222,33 +224,45 @@ export function createHeroModel(shadowTex: THREE.Texture, clothBump?: THREE.Text
   const bodyPivot = new THREE.Group();
   root.add(bodyPivot);
 
-  const coatMat = new THREE.MeshStandardMaterial({
+  const coatMat = new THREE.MeshPhysicalMaterial({
     color: 0x1e222b,
     bumpMap: clothBump ?? null,
-    bumpScale: 0.018,
-    roughness: 0.74,
-    metalness: 0.08,
+    bumpScale: 0.022,
+    roughness: 0.76,
+    metalness: 0.06,
+    sheen: 0.55,
+    sheenRoughness: 0.68,
+    sheenColor: new THREE.Color(0x5a6578),
     side: THREE.DoubleSide,
   });
-  const mantleMat = new THREE.MeshStandardMaterial({
+  const mantleMat = new THREE.MeshPhysicalMaterial({
     color: 0x262c36,
     bumpMap: clothBump ?? null,
-    bumpScale: 0.02,
-    roughness: 0.66,
-    metalness: 0.14,
+    bumpScale: 0.024,
+    roughness: 0.68,
+    metalness: 0.1,
+    sheen: 0.62,
+    sheenRoughness: 0.6,
+    sheenColor: new THREE.Color(0x707e94),
     side: THREE.DoubleSide,
   });
   const trimMat = new THREE.MeshStandardMaterial({
     color: 0xb88846,
-    roughness: 0.3,
-    metalness: 0.84,
+    roughness: 0.28,
+    metalness: 0.86,
   });
-  const darkPantsMat = new THREE.MeshStandardMaterial({ color: 0x1a1c22, roughness: 0.84, metalness: 0.06 });
-  const leatherMat = new THREE.MeshStandardMaterial({ color: 0x472c1b, roughness: 0.54, metalness: 0.14 });
-  const bootCuffMat = new THREE.MeshStandardMaterial({ color: 0x5c3a23, roughness: 0.58, metalness: 0.1 });
-  const steelTrimMat = new THREE.MeshStandardMaterial({ color: 0x52525b, roughness: 0.34, metalness: 0.82 });
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0xe3b896, roughness: 0.62, metalness: 0.02 });
-  const hairMat = new THREE.MeshStandardMaterial({ color: 0x3b2418, roughness: 0.72, metalness: 0.08 });
+  const darkPantsMat = new THREE.MeshStandardMaterial({
+    color: 0x1a1c22,
+    bumpMap: clothBump ?? null,
+    bumpScale: 0.014,
+    roughness: 0.84,
+    metalness: 0.05,
+  });
+  const leatherMat = new THREE.MeshStandardMaterial({ color: 0x472c1b, roughness: 0.52, metalness: 0.14 });
+  const bootCuffMat = new THREE.MeshStandardMaterial({ color: 0x5c3a23, roughness: 0.56, metalness: 0.1 });
+  const steelTrimMat = new THREE.MeshStandardMaterial({ color: 0x52525b, roughness: 0.3, metalness: 0.84 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xe3b896, roughness: 0.58, metalness: 0.02 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: 0x3b2418, roughness: 0.68, metalness: 0.08 });
 
   // Sleek athletic torso (waist anchor at y=0.92)
   const torso = new THREE.Group();
@@ -407,40 +421,53 @@ export function createHeroModel(shadowTex: THREE.Texture, clothBump?: THREE.Text
     defaultEyesGroup.add(s, iris, brow);
   });
 
-  // Curved front face UV patch for dynamic player photo face mapping
+  const earGeo = new THREE.SphereGeometry(0.032, 8, 8);
+  [-1, 1].forEach((side) => {
+    const ear = new THREE.Mesh(earGeo, skinMat);
+    ear.position.set(side * 0.15, 0.14, -0.01);
+    ear.scale.set(0.55, 1.15, 0.75);
+    head.add(ear);
+  });
+
+  // Curved front face UV patch for seamless dynamic player photo face mapping
   const facePlateMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.56,
     metalness: 0.02,
+    transparent: true,
+    alphaTest: 0.04,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
   });
   const facePlate = new THREE.Mesh(
-    new THREE.SphereGeometry(0.167, 20, 16, Math.PI * 0.24, Math.PI * 0.52, Math.PI * 0.22, Math.PI * 0.54),
+    new THREE.SphereGeometry(0.169, 22, 18, Math.PI * 0.27, Math.PI * 0.46, Math.PI * 0.24, Math.PI * 0.50),
     facePlateMat
   );
-  facePlate.position.y = 0.16;
+  facePlate.position.y = 0.158;
   facePlate.scale.set(0.92, 1.04, 0.96);
   facePlate.visible = false;
   head.add(facePlate);
   hitFlashMeshes.push(facePlate);
 
   const hairCap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.176, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.66),
+    new THREE.SphereGeometry(0.175, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62),
     hairMat
   );
-  hairCap.position.set(0, 0.18, -0.015);
+  hairCap.position.set(0, 0.195, -0.02);
   head.add(hairCap);
 
   const spikeGeo = new THREE.ConeGeometry(0.044, 0.2, 5);
   const hairSpikes: Array<[number, number, number, number, number, number, number]> = [
-    // Natural backward-swept samurai crown & nape locks (no vertical cartoon spikes)
-    [0, 0.29, -0.08, 1.15, 0, 0, 1.05],
-    [-0.08, 0.28, -0.07, 1.12, 0.24, 0.34, 0.96],
-    [0.08, 0.28, -0.07, 1.12, -0.24, -0.34, 0.96],
-    [-0.135, 0.23, 0.055, -1.25, 0.3, 0.52, 0.88],
-    [0.135, 0.23, 0.055, -1.25, -0.3, -0.52, 0.88],
-    [-0.045, 0.24, 0.142, -1.48, 0.12, 0.15, 0.8],
-    [0.05, 0.24, 0.142, -1.48, -0.12, -0.15, 0.8],
-    [0.0, 0.22, 0.15, -1.58, 0.04, 0.08, 0.74],
+    // Natural backward-swept samurai crown & nape locks framing forehead cleanly above facePlate
+    [0, 0.3, -0.08, 1.15, 0, 0, 1.05],
+    [-0.08, 0.29, -0.07, 1.12, 0.24, 0.34, 0.96],
+    [0.08, 0.29, -0.07, 1.12, -0.24, -0.34, 0.96],
+    [-0.135, 0.25, 0.045, -1.25, 0.3, 0.52, 0.84],
+    [0.135, 0.25, 0.045, -1.25, -0.3, -0.52, 0.84],
+    [-0.052, 0.272, 0.13, -1.42, 0.12, 0.15, 0.72],
+    [0.054, 0.272, 0.13, -1.42, -0.12, -0.15, 0.72],
+    [0.0, 0.268, 0.135, -1.48, 0.04, 0.08, 0.68],
     [-0.13, 0.14, 0.05, -1.9, 0.4, 0.2, 0.82],
     [0.13, 0.14, 0.05, -1.9, -0.4, -0.2, 0.82],
     [-0.12, 0.15, -0.135, 1.65, 0.28, 0.35, 1.12],
@@ -697,27 +724,33 @@ export function createMasterModel(shadowTex: THREE.Texture, clothBump?: THREE.Te
   const bodyPivot = new THREE.Group();
   root.add(bodyPivot);
 
-  const coatMat = new THREE.MeshStandardMaterial({
+  const coatMat = new THREE.MeshPhysicalMaterial({
     color: 0x261d17,
     bumpMap: clothBump ?? null,
-    bumpScale: 0.018,
+    bumpScale: 0.02,
     roughness: 0.82,
-    metalness: 0.06,
+    metalness: 0.05,
+    sheen: 0.5,
+    sheenRoughness: 0.7,
+    sheenColor: new THREE.Color(0x635042),
     side: THREE.DoubleSide,
   });
-  const kimonoMat = new THREE.MeshStandardMaterial({
+  const kimonoMat = new THREE.MeshPhysicalMaterial({
     color: 0x161414,
     bumpMap: clothBump ?? null,
-    bumpScale: 0.018,
+    bumpScale: 0.02,
     roughness: 0.86,
-    metalness: 0.06,
+    metalness: 0.05,
+    sheen: 0.42,
+    sheenRoughness: 0.75,
+    sheenColor: new THREE.Color(0x4a4542),
     side: THREE.DoubleSide,
   });
   const innerCollarMat = new THREE.MeshStandardMaterial({ color: 0xebe3d3, roughness: 0.65 });
   const sashMat = new THREE.MeshStandardMaterial({ color: 0x382a20, roughness: 0.65, metalness: 0.14 });
-  const scabbardMat = new THREE.MeshStandardMaterial({ color: 0x1b1512, roughness: 0.45, metalness: 0.2 });
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0xb38262, roughness: 0.74, metalness: 0.02 });
-  const whiteHairMat = new THREE.MeshStandardMaterial({ color: 0xbdb4a6, roughness: 0.74, metalness: 0.04 });
+  const scabbardMat = new THREE.MeshStandardMaterial({ color: 0x1b1512, roughness: 0.42, metalness: 0.22 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xb38262, roughness: 0.68, metalness: 0.02 });
+  const whiteHairMat = new THREE.MeshStandardMaterial({ color: 0xbdb4a6, roughness: 0.72, metalness: 0.04 });
 
   const torso = new THREE.Group();
   torso.position.y = 0.94;

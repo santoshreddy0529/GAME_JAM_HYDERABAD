@@ -21,13 +21,13 @@ import {
 test('hero progression scales XP, spendableXp, level, and permanent stage bonuses', () => {
   const base = createInitialHeroStats();
   assert.equal(base.level, 1);
-  assert.equal(base.maxHp, 120);
+  assert.equal(base.maxHp, 360);
   assert.equal(base.spendableXp, 0);
 
   const afterStage1 = applyHeroXpAndStageBonus(base, 120, 'stage1');
   assert.equal(afterStage1.level, 2);
   assert.equal(afterStage1.spendableXp, 120);
-  assert.ok(afterStage1.maxHp > base.maxHp + 25);
+  assert.ok(afterStage1.maxHp > base.maxHp + 75);
   assert.ok(afterStage1.maxMp > base.maxMp + 15);
   assert.ok(afterStage1.maxStamina > base.maxStamina + 15);
   assert.ok(afterStage1.attack > base.attack + 5);
@@ -118,9 +118,12 @@ test('stage unlock progression gates stages until previous stage is cleared', ()
   assert.equal(isStageUnlocked('dungeon', unlocked), true);
 });
 
-test('attack damage scales across combo steps, heavy, special, sword_art, magic_art, and blocking', () => {
+test('attack damage scales across combo steps, rapid slash styles, heavy, special, sword_art, magic_art, and blocking', () => {
   const l1 = computePlayerAttackDamage({ baseAttack: 22, attackType: 'light1' });
   const l3 = computePlayerAttackDamage({ baseAttack: 22, attackType: 'light3' });
+  const rapidFlurry = computePlayerAttackDamage({ baseAttack: 22, attackType: 'rapid_flurry' });
+  const rapidCrescent = computePlayerAttackDamage({ baseAttack: 22, attackType: 'rapid_crescent' });
+  const rapidFinisher = computePlayerAttackDamage({ baseAttack: 22, attackType: 'rapid_finisher' });
   const heavy = computePlayerAttackDamage({ baseAttack: 22, attackType: 'heavy' });
   const special = computePlayerAttackDamage({ baseAttack: 22, attackType: 'special' });
   const swordArt = computePlayerAttackDamage({ baseAttack: 22, attackType: 'sword_art' });
@@ -132,13 +135,16 @@ test('attack damage scales across combo steps, heavy, special, sword_art, magic_
   });
 
   assert.ok(l3 > l1);
+  assert.ok(rapidFlurry > l3);
+  assert.ok(rapidCrescent > rapidFlurry);
+  assert.ok(rapidFinisher > rapidCrescent);
   assert.ok(heavy > l3);
   assert.ok(special > heavy);
   assert.ok(swordArt > special);
   assert.ok(magicArt > swordArt);
   assert.ok(blocked < heavy);
-  // Medium difficulty guarantee: starter special blow cannot defeat Trial I boss (260 HP) in one hit
-  assert.ok(special * 2 < 260);
+  // Tripled enemy HP guarantee: starter special blow cannot defeat Trial I boss (1140 HP) in one hit
+  assert.ok(special * 2 < 1140);
 });
 
 test('incoming hit resolution handles dodge i-frames, parry, chip block, wards, and shields', () => {
